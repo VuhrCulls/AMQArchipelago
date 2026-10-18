@@ -511,7 +511,7 @@ function load() {
 
     //Reconnect values
     correctCount = JSON.parse(localStorage.getItem("correctCount")) || [];
-    receivedItems = JSON.parse(localStorage.getItem("currentList")) || [];
+    currentList = JSON.parse(localStorage.getItem("currentList")) || [];
     currentIndex = localStorage.getItem("currentIndex") || 0;
     selectedCustomQuizName = localStorage.getItem("selectedCustomQuizName") || null;
 
@@ -763,7 +763,15 @@ async function appendFunctions() {
         if (!gameOptions.progressive_songs) {
             gameOptions.quiz_song_list.forEach (function(songs, index) {
                 songList[index + 1] = songs;
+				if (!gameOptions.progressive_quizzes) {
+					for (let songId of songs) {
+						if (!songList[0]?.includes(songId)) {
+							(songList[0] ??= []).push(songId);
+						}
+					}
+				}
             });
+
         }
 
         //Unlock Combined Quiz if FinalQuizUnlock = 0
@@ -1489,7 +1497,7 @@ function setupListeners() {
             }
             let currentSongId = currentList[currentSongNumber - 1];
 
-            if (songList[0].includes(currentSongId) && !correctList.includes(currentSongId) && !trapState) {
+            if (songList[0]?.includes(currentSongId) && !correctList.includes(currentSongId) && !trapState) {
                 console.log("[AP] Unique Correct annSongId: [", currentSongId, "]");
                 correctList.push(currentSongId);
                 try {
