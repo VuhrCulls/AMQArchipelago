@@ -1,40 +1,76 @@
 // ==UserScript==
 // @name         AP_AnimeMusicQuiz
 // @namespace    http://tampermonkey.net/
-// @version      0.0.1-alpha
+// @version      0.0.2-alpha
 // @description  Archipelago client for Anime Music Quiz
 // @author       SakuraPianist
 // @match        https://animemusicquiz.com/*
 // @match        https://*.animemusicquiz.com/*
 // @require      https://github.com/joske2865/AMQ-Scripts/raw/master/common/amqScriptInfo.js
-// @downloadURL
-// @updateURL
+// @downloadURL  https://github.com/VuhrCulls/AMQArchipelago/raw/main/AP_AnimeMusicQuiz.js
+// @updateURL    https://github.com/VuhrCulls/AMQArchipelago/raw/main/AP_AnimeMusicQuiz.js
 // @top-level-await
 // ==/UserScript==
 
 /* TO DO
 !! Hint Window !!
-fixing AMQSongLibrary option count system
 
 ##ARCHIPELAGO SIDE (python)##
-quiz option combos to prevent type and category randomization from being wack
-variable regions instead of everything in menu_region -> does this even matter or is it just bc clean code
-algorithm block customization -> alice trap already exists so i should be close
+[WIP]: finally some option groups
+
+[DONE] instead of generating the entire song list, generate based on options
+[DONE] wyatt and flato traps
+
+[DONE] new options restricting appearing songs across all quizzes:
+	- year range [1990 - 1999]
+	- anime categories [TV (fkn Season as well for some reason), OVA, ONA, TV Special, special, Movie]
+	- song types [OP, ED, IN]
+	- song categories [Unknown, Instrumental, Chanting, Character, Standard]
+[WIP] new quiz types [NO] - can all have above modifiers
+	- DONE
+		- full random
+		- random song type
+		- random year
+		- random year + song type
+	- [WIP]
+		- random genre
+		- random tag
+
+[DONE] new useful item: trap amnesty
+[DONE] variable regions instead of everything in menu_region -> does this even matter or is it just bc clean code
 
 
 ##AMQ SIDE (javascript)##
+[DONE] clear all pending traps of one type when played
+[DONE] new max quiz count is 20
+[DONE] wyatt, flato, lightning, paperyoshi10 traps
+[DONE] hide unused buttons to match quiz numbers
+[DONE] high scores are populated from sent items server-side
+	-> find a way to store unique songIDs on sending that check type
+[DONE] new useful item: trap amnesty
+
 find a way to populate finished checks every time you connect
-  -> high scores + unique songid corrects don't come back on game hard reset / system change
+  -> unique songid corrects don't come back on game hard reset / system change
+  -> unique songIDs is a bit rough to lose because it's across all quizzes
+[NEW EXPLOIT] changing AMQ settings after a quiz has been loaded can load normal settings and cheese checks
 backspace doesn't work again
-chat icons
+chat icons [wip]
 
-algorithm block customization
+show pending traps, or at least next in queue
 
-no disconnect from ap, only reload amq
--> attempt to reconnect on ap disconnect
+attempt to reconnect on ap disconnect
 
-Current max quiz count is 20 idk how else except hard code
--> button gen to match quiz type number
+traps that affect basic amq play
+-> ui trap (a la unown trap)
+-> no dd trap
+-> pitch up trap
+-> force lives
+-> force autokey LOL
+-> mute on answer
+-> reverse audio
+
+more useful Items
+-> hint mode
 
 */
 
@@ -45,7 +81,7 @@ const {Client, itemsHandlingFlags} = await import(
 
 "use strict";
 
-console.log("AP AnimeMusicQuiz loaded");
+console.log("[AP] AMQ Archipelago client loaded");
 
 //ToastLibary, for Announcements
 const cssToast = document.createElement("link");
@@ -59,17 +95,6 @@ scriptToast.src = "https://cdn.jsdelivr.net/npm/toastify-js";
 scriptToast.type = "text/javascript";
 document.head.append(scriptToast);
 
-/*
-if (typeof Listener === "undefined") return;
-
-let loadInterval = setInterval(() => {
-  if ($("#loadingScreen").hasClass("hidden")) {
-    clearInterval(loadInterval);
-    setupAPClientListeners();
-  }
-}, 500);
-*/
-
 // Input fields
 const apMenuContainer = document.createElement("div");
 apMenuContainer.id = "apMenu";
@@ -78,7 +103,7 @@ apMenuContainer.innerHTML = `
     <div id="apMenuArrow"> < </div>
     <form id="apConnectionForm">
         <fieldset id="apConnectionFields">
-            <legend style="color:white">Connect to your AP server</legend>
+            <legend style="color:white">Connect to AP server</legend>
             <input name="hostname" placeholder="Address"/>
             <input name="port" placeholder="Port (38281 for local games)"/>
             <input name="slot" placeholder="Slot Name"/>
@@ -252,10 +277,8 @@ function packetToText(packet) {
 }
 
 function sendCheckIdToAp(id) {
+	console.log(`[AP] Sending Check ID ${id} to Archipelago`);
     window.client.check(id);
-    // Essential to avoid discrepancies between AP server state and CC local save
-    // We could do a full check after each game load to sync both, with forced Game.Win/Game.RemoveAchiev
-    //Game.WriteSave();
 }
 
 function connectAP(e) {
@@ -303,21 +326,46 @@ function connectAP(e) {
     window.client.socket.disconnect();
 
     // Set up event listeners
-    // TODO: checked_locations to populate high scores and quiz unlocks
     window.client.socket.on("connected", async (packet) => {
         console.log("Connected to server: ", packet);
-        await appendFunctions();
+        await appendFunctions(packet);
         save();
     });
 
-    // TODO: checked_locations to update high scores, re-sending checks
     window.client.socket.on("roomUpdate", (packet) => {
         console.log("Room update: ", packet);
+		
+		// Update High Scores using checked_locations
+		if (packet?.checked_locations) {
+			console.log(`[AP] Updating Checked locations`);
+			for (let check of packet.checked_locations.sort()) {
+				//SongSanity
+
+				// High Scores per quiz
+				if (OFFSET.LOCATIONS.isHighScore(check)) {
+					let quizIndex = Math.floor((check - OFFSET.LOCATIONS.QUIZ) / 100000);
+					console.log(`[AP] Adjusting Quiz ${quizIndex} High Score: `, check);
+					highScore[quizIndex] = check - (quizIndex*100000) - OFFSET.LOCATIONS.QUIZ;
+					
+					// Grant Quiz Clear if necessary
+					if (highScore[quizIndex] >= Math.ceil(gameOptions.quiz_counts[quizIndex] * gameOptions.quiz_goal / 100) && !clearItems?.includes[quizIndex]) {
+						console.log(`[AP] Quiz ${quizIndex} cleared!`);
+						clearItems.push(quizIndex);
+					}
+				}
+
+				// Final Quiz High scores
+				if (OFFSET.LOCATIONS.isFinalQuizScore(check)) {
+					console.log(`[AP] Adjusting Final Quiz High Score: `, check);
+					highScore[0] = check - OFFSET.LOCATIONS.FINAL;
+				}
+			}
+		}
     });
 
     window.client.socket.on("receivedItems", async (packet) => {
         while (!gameAPReady) {
-            console.debug("Game data not ready... delaying item receiving")
+            console.debug("Game data not ready... delaying item receiving");
             await new Promise(res => setTimeout(res, 100));
         }
         console.log("Received Items: ", packet);
@@ -378,8 +426,9 @@ function connectAP(e) {
                                 "Disconnected from AP",
                                 "Please reconnect to the server and re-load AP Quiz before proceeding."
                             );
-        sendSystemMessage("Disconnected from AP, please reconnect to the server and re-load AP Quiz before proceeding.");
-        fields.disabled = false;
+        sendGlobalChatMessage("Disconnected from AP, please reconnect to the server and re-load AP Quiz before proceeding.");
+        // Reset AP Client window fields for reconnect
+		fields.disabled = false;
         consoleInput.disabled = true;
         document.getElementById("apHintFields").disabled = true;
     });
@@ -425,44 +474,36 @@ document.getElementById("apDanger").addEventListener("click", resetAP);
 //GAME SETTINGS//
 /////////////////
 
+
+// AP -> AMQ variables
 const gameName = "Anime Music Quiz";
 let gameAPReady = false;
-let goalCorrectPercent = 1000; // Default value prevent accidental goaling
 let receivedItems = [];
+let songList = []; // playable songList based on progressive items, 0 final, 1+ indiv. quizzes
+
+// Check-sending variables
+let correctList = []; // unique songids for songsanity
+let correctCount = []; // only current quiz attempt
+let highScore = []; // 0 final, 1-50 indiv. quizzes, 51+ genre/tag quizzes
 let currentList = [];
-let songList = []; //playable songList, 0 final, 1+ indiv. quizzes
-let correctList = []; // unique songids, 1+ indiv. quizzes
-let correctCount = []; //only current quiz attempt
-let highScore = []; // 0 final, 1+ indiv. quizzes
-let heldTraps = [];
-let queuedTraps = [];
 let currentIndex = 0;
+
+// Misc constants
+let queuedTraps = [];
 let finalQuizEnabled = "Locked";
 let clearItems = [];
-let selectedCustomQuizName = null;
+let selectedCustomQuizName = null; // reconnect variable, prevents some cheese
 
 // Fields should be the same as Options.py
-const gameOptions = { //RECHECK
-    quiz_counts: {}, //dict
-    quiz_song_list: [],
-    quiz_types: [],
+const gameOptions = {
+    quiz_counts: {}, // Quiz names + counts
+    quiz_types: [], // Quiz names list
+	quiz_song_list: [], // Master list to populate songList
     progressive_quizzes: false,
     progressive_songs: false,
-    song_sanity_count: 1000,
-    random_quiz_types: ['Artist', 'Composer', 'Year'],
-    include_quiz_types: [],
-    quiz_song_min: 20,
-    quiz_song_max: 20,
-    quiz_goal: 70,
-    final_quiz_unlock: 0,
-    final_quiz_song_count: 100,
-    final_quiz_goal: 70,
-    quiz_song_list: [], //Master list to populate songList
-    quiz_number: 3,
-    quiz_song_count: 20,
-    guess_time: 20,
-    starting_song_count: 1,
-    traps_percentage: 10,
+    quiz_goal: 70, // For quiz clear updates
+    final_quiz_unlock: 0, // For final quiz unlock update
+    guess_time: 20, // 
 };
 
 // FIXME: form fields should be stored in a APGame object or something but too much refacto for one commit. quick compat fix and will do at later time
@@ -473,9 +514,7 @@ function save() {
     localStorage.setItem("receivedItems", JSON.stringify(receivedItems));
     localStorage.setItem("songList", JSON.stringify(songList));
     localStorage.setItem("correctList", JSON.stringify(correctList));
-	localStorage.setItem("highScore", JSON.stringify(highScore));
     localStorage.setItem("queuedTraps", JSON.stringify(queuedTraps));
-	localStorage.setItem("clearItems", JSON.stringify(clearItems));
     localStorage.setItem("host", hostname.value);
     localStorage.setItem("port", port.value);
 
@@ -483,7 +522,6 @@ function save() {
     localStorage.setItem("correctCount", JSON.stringify(correctCount));
     localStorage.setItem("currentList", JSON.stringify(currentList));
     localStorage.setItem("currentIndex", currentIndex);
-    localStorage.setItem("selectedCustomQuizName", selectedCustomQuizName);
 
     //AP client values
     if (port.value === "") localStorage.setItem("port", "38281"); //Handle blank port -> default port
@@ -495,30 +533,26 @@ function load() {
     console.log("Loading...");
     receivedItems = JSON.parse(localStorage.getItem("receivedItems")) || [];
     songList = JSON.parse(localStorage.getItem("songList")) || [];
-    highScore = JSON.parse(localStorage.getItem("highScore")) || [];
     correctList = JSON.parse(localStorage.getItem("correctList")) || [];
     queuedTraps = JSON.parse(localStorage.getItem("queuedTraps")) || [];
-	clearItems = JSON.parse(localStorage.getItem("clearItems")) || [];
 
     console.log(
 		"Received Items: ", receivedItems,
 		"Song List: ", songList,
 		"High Score: ", highScore,
 		"Correct List: ", correctList,
-		"Queued Traps: ", queuedTraps,
-		"Clear Items: ", clearItems
+		"Queued Traps: ", queuedTraps
 	);
 
     //Reconnect values
     correctCount = JSON.parse(localStorage.getItem("correctCount")) || [];
     currentList = JSON.parse(localStorage.getItem("currentList")) || [];
     currentIndex = localStorage.getItem("currentIndex") || 0;
-    selectedCustomQuizName = localStorage.getItem("selectedCustomQuizName") || null;
 
     console.log(
         "correctCount: ", correctCount,
         "currentList: ", currentList,
-        "currentIndex: ", currentIndex
+        "currentIndex: ", currentIndex,
     );
 
     let urlParams = new URLSearchParams(window.location.search);
@@ -548,29 +582,30 @@ function load() {
         "";
 }
 
+// TODO: once unique song ids can be stored in ap client, always call upon successful ap connection
 function resetAP(e) {
-    if (!confirm("This will reset your AMQ save and received AP items. Continue?")) {
+    if (!confirm("This will reset your AMQ local save data. You will lose your unique song IDs list for song sanity checks and any previously-received traps will be re-sent. Continue?")) {
         e.preventDefault();
     } else {
-        console.log("=== Deleting Save... ===");
+        console.log("[AP] Deleting local save data.");
         receivedItems = [];
         songList = [];
         highScore = [];
         correctList = [];
 		clearItems = [];
         queuedTraps = [];
+		finalQuizEnabled = "Locked";
         localStorage.setItem("songList", "[]");
-        localStorage.setItem("highScore", "[]");
         localStorage.setItem("correctList", "[]");
         localStorage.setItem('receivedItems', "[]");
         localStorage.setItem('queuedTraps', "[]");
-		localStorage.setItem("clearItems", "[]");
     }
 }
 
 load();
 
-// For this game we use the Games Chat, not the default Toast ////// LINK TO AMQ CHAT
+// TODO: figure out if we keep toast for notifications, maybe just for connection successful
+// 		-> maybe a toggle in the client settings?
 function toast(message, {receiving, item, type} = {}) {
 
     if (type === "error") {
@@ -603,7 +638,6 @@ function toast(message, {receiving, item, type} = {}) {
         }
     }
     if (type === "Hint") {
-        //const icon = [0, 8]; // Question marks
         const receiver = window.client.players.findPlayer(receiving);
         const sender = window.client.players.findPlayer(item.player);
         const itemName = window.client.package.lookupItemName(receiver.game, item.item);
@@ -615,7 +649,7 @@ function toast(message, {receiving, item, type} = {}) {
         }
 
         //Game.APNotify("Hint", `${receiver.alias}'s <b>${itemName}</b> is located at <b>${locationName}</b> in ${sender.alias}'s world</div>`, icon);
-        sendSystemMessage("[Hint]: " && `${receiver.alias}'s <b>${itemName}</b> is located at <b>${locationName}</b> in ${sender.alias}'s world</div>`);
+        sendGlobalChatMessage("[Hint]: " && `${receiver.alias}'s <b>${itemName}</b> is located at <b>${locationName}</b> in ${sender.alias}'s world</div>`);
         item.player === window.client.players.self.slot
         //&& Game.APNotifyTooltip('function(){return Game.crateTooltip(Game.AchievementsById['+(item.location-OFFSET.ACHIEVEMENTS)+']);}');
         return;
@@ -631,7 +665,7 @@ function toast(message, {receiving, item, type} = {}) {
     }
 
     //Game.APNotify("Archipelago", message);
-    sendSystemMessage(message);
+    sendGlobalChatMessage(message);
     //if (type === "ItemSend" && item.player === me.slot) Game.APNotifyTooltip("function(){return Game.crateTooltip(Game.AchievementsById[" + (item.location - OFFSET.ACHIEVEMENTS) + "]);}");
 
 	//trialing this toastify thing
@@ -653,15 +687,16 @@ const OFFSET = {
         isVictory: id => Math.floor(id / 10000000) * 10000000 === OFFSET.ITEMS.VICTORY,
     },
 	LOCATIONS: { //multiplied by currentIndex
-		SONG: 1000, //theoretical max is 250 songs * 99 quizzes before offset needs to be changed
-		QUIZ: 1000000, //theoretical max is 59 quizzes before offset needs to be changed
+		SONG: 10000000,
+		QUIZ: 20000000, //euh i finally learned how this works, adding 100000 per quiz index
 		FINAL: 60000000,
+		isHighScore: id => Math.floor(id / 10000000) * 10000000 === OFFSET.LOCATIONS.QUIZ,
+		isFinalQuizScore: id => Math.floor(id / 10000000) * 10000000 === OFFSET.LOCATIONS.FINAL,
 	}
 }
 
 function receiveItem(item, firstTime) {
     let itemId = parseInt(item);
-    console.log(itemId, item);
 
     if (firstTime) {
         receivedItems.push(itemId);
@@ -671,9 +706,16 @@ function receiveItem(item, firstTime) {
                 case OFFSET.ITEMS.FILLERS + 1 :
                     console.log("[AP] Receiving 100 Notes Filler:", itemId);
                     break;
+				case OFFSET.ITEMS.FILLERS + 2 :
+                    console.log("[AP] Receiving Trap Amnesty:", itemId);
+					trapAmnesty = true;
+                    break;
+				case OFFSET.ITEMS.FILLERS + 3 :
+                    console.log("[AP] Receiving 100 EXP Filler:", itemId);
+                    break;
             }
         } else if (OFFSET.ITEMS.isTrap(itemId)) {
-			heldTraps.push(itemId);
+			queuedTraps.push(itemId);
             switch (itemId) {
                 case OFFSET.ITEMS.TRAPS + 1 :
                     console.log("[AP] Receiving Double Speed Trap:", itemId);
@@ -691,24 +733,41 @@ function receiveItem(item, firstTime) {
 					console.log("[AP] Receiving 2+8s End Sample Trap:", itemId);
                     break;
 				case OFFSET.ITEMS.TRAPS + 6 :
-					console.log("[AP] Sewim's Trap - ORG:", itemId);
+					console.log("[AP] Receiving Sewim's Trap - ORG:", itemId);
                     break;
                 case OFFSET.ITEMS.TRAPS + 7 :
-                    console.log("[AP] Alice's Trap - Random Chanting", itemId);
+                    console.log("[AP] Receiving Alice's Trap - Random Chanting", itemId);
                     break;
+				case OFFSET.ITEMS.TRAPS + 8 :
+                    console.log("[AP] Receiving Wyatt's Trap - Random 0-10 Diff", itemId);
+                    break;
+				case OFFSET.ITEMS.TRAPS + 9 :
+                    console.log("[AP] Receiving Flato's Trap - Random OP 2020+", itemId);
+                    break;
+				case OFFSET.ITEMS.TRAPS + 10 :
+                    console.log("[AP] Receiving VuhrCulls's Trap - Fake Tour Ping", itemId);
+					messageDisplayer.displayMessage(
+						"Fake Tour Ping Received",
+						"Check Tour Server Discord"
+					);
+					queuedTraps.pop();
+                    break;
+				case OFFSET.ITEMS.TRAPS + 11 :
+					console.log("[AP] Receiving Lightning's Trap - Sora Amamiya Solos + TrySail + TRINITYAiLE", itemId);
+					break;
+				case OFFSET.ITEMS.TRAPS + 12 :
+					console.log("[AP] Receiving paperyoshi10's Trap - China HaHa", itemId);
+					break;
             }
-        } else if (OFFSET.ITEMS.isVictory(itemId)) {
-            if (!clearItems?.includes(itemId)) {
-                clearItems.push(itemId);
-            }
-			if (itemId === OFFSET.ITEMS.VICTORY) {
+        } else if (itemId === OFFSET.ITEMS.VICTORY) {
 				console.log("[AP] Receiving Victory Item:", itemId);
 				sendCheckIdToAp(90000000);
+				messageDisplayer.displayMessage(
+					`${name.value} goaled!`,
+					"Thanks for hosting"
+				);
 				window.client.goal();
-			} else {
-				console.log("[AP] Receiving Quiz ", itemId - OFFSET.ITEMS.VICTORY," Clear Item:", itemId);
-			}
-		} else if (OFFSET.ITEMS.isQuizUnlock(itemId)) {
+			} else if (OFFSET.ITEMS.isQuizUnlock(itemId)) {
             console.log("[AP] Receiving Quiz Unlock", itemId);
             if (!gameOptions.progressive_songs) {
                 gameOptions.quiz_song_list[itemId - OFFSET.ITEMS.QUIZ - 1].forEach(function(songId) {
@@ -718,7 +777,7 @@ function receiveItem(item, firstTime) {
                 });
             }
         } else {
-			console.log("[AP] Receiving Progressive Song Unlock (Quiz ", itemId,")");
+			console.log(`[AP] Receiving Progressive Song Unlock (Quiz ${itemId})`);
 
 			//Update progressive item counts
 			let counts = {};
@@ -735,20 +794,16 @@ function receiveItem(item, firstTime) {
                     (songList[0] ??= []).push(songId);
 			    }
             }
-
         }
     }
     save();
 }
 
-async function appendFunctions() {
+async function appendFunctions(packet) {
 
     // Read all game options
     await window.client.players.self.fetchSlotData().then((slotData) => {
         console.log(slotData);
-
-        // Set song_goal as goalCorrectPercent
-        goalCorrectPercent = slotData.final_quiz_goal;
 
 		// Populate gameOptions
         Object.keys(gameOptions).forEach(optionName => gameOptions[optionName] = slotData[optionName]);
@@ -756,8 +811,6 @@ async function appendFunctions() {
 
         //Update gameOptions.quiz_types with any randomized quizzes
         gameOptions.quiz_types = Object.keys(gameOptions.quiz_counts);
-        gameOptions.final_quiz_song_count = gameOptions.adjusted_final_quiz_count;
-        gameOptions.song_sanity_count = gameOptions.adjusted_song_sanity_count;
 
         //Populate entire songList if Progressive Songs are turned off
         if (!gameOptions.progressive_songs) {
@@ -771,30 +824,54 @@ async function appendFunctions() {
 					}
 				}
             });
-
         }
+		
+		// Update High Scores using checked_locations from connection packet
+		for (let check of packet.checked_locations.sort()) {
+			//SongSanity WIP
+
+			// High Scores per quiz
+			if (OFFSET.LOCATIONS.isHighScore(check)) {
+				let quizIndex = Math.floor((check - OFFSET.LOCATIONS.QUIZ) / 100000);
+				console.log(`[AP] Adjusting Quiz ${quizIndex} High Score: `, check);
+				highScore[quizIndex] = check - (quizIndex*100000) - OFFSET.LOCATIONS.QUIZ;
+			}
+
+			// Final Quiz High scores
+			if (OFFSET.LOCATIONS.isFinalQuizScore(check)) {
+				console.log(`[AP] Adjusting Final Quiz High Score: `, check);
+				highScore[0] = check - OFFSET.LOCATIONS.FINAL;
+			}
+		}
+		console.log("[AP] High Scores Updated: ", highScore);
+		
+		//Populate quiz clear items
+		Object.values(gameOptions.quiz_counts).forEach (function(count, index) {
+			if (highScore[index + 1] >= Math.ceil(count * gameOptions.quiz_goal / 100)) {
+				clearItems.push(index + 1);
+			}
+		});
+		console.log(`[AP] Clear Items Updated: `, clearItems);
 
         //Unlock Combined Quiz if FinalQuizUnlock = 0
         if (gameOptions.final_quiz_unlock === 0) {
             finalQuizEnabled = "Unlocked";
+			console.log(`[AP] Final Quiz Auto-unlocked`);
         }
     });
 
     gameAPReady = true;
-    console.log("gameAPReady: ", gameAPReady);
+    console.log("[AP] gameAPReady: ", gameAPReady);
     setup();
 }
 
-/////////////////////////////
-// AMQ+ REBUILD FOR AMQ AP //
-/////////////////////////////
+//////////////////////////////
+// AMQ ARCHIPELAGO SETTINGS //
+//////////////////////////////
 
-/**
- * Check if script should be disabled based on game mode
- * Disables script in Jam, Ranked, or Themed mode
- */
+// Disable in a Jam, Ranked, or Themed Quiz Lobby
 function shouldDisableScript() {
-    // Check if we're in a restricted game mode
+	
     if (typeof lobby !== 'undefined' && lobby.inLobby && lobby.settings) {
         const gameMode = lobby.settings.gameMode;
         if (gameMode === "Jam" || gameMode === "Ranked" || gameMode === "Themed") {
@@ -812,39 +889,28 @@ function shouldDisableScript() {
     return false;
 }
 
-//Settings state
 let amqAPEnabled = false;
 
-// Quiz state
-let currentQuizData = null;
-let currentQuizId = null;
-let currentQuizInfo = null;
-let selectedCustomQuizId = null;
-let dataTemplate = [];
-
-// Player list and song tracking state
+// Song Tracking during rounds
 let currentSongNumber = 0;
-let trapState = false;
+let trapAmnesty = false;
 
-//UI state
+// AMQ Community Quiz Flags
 let isWaitingForQuizList = false;
 let quizListAttempts = 0;
 let pendingQuizData = null;
 
-// Quiz re-roll prevention flag
-let quizFetchedBeforeGameStart = false;
-let isApplyingRoomSettingsQuiz = false;
+// AP Quiz Loading Flags
+let quizLoaded = false;
 
 function setup() {
     console.log("[AP] Starting setup...");
 
-	// Always start with AMQ AP disabled on page refresh (don't restore enabled state)
-    amqAPEnabled = false;
     createUI();
     setupListeners();
     hijackStartButton();
 
-    console.log("[AP] Setup complete! Enabled:", amqAPEnabled);
+    console.log("[AP] Setup complete!");
 }
 
 function hijackStartButton() {
@@ -875,30 +941,38 @@ function hijackStartButton() {
 
             // Check if AP is enabled and quiz needs to be fetched
             if (amqAPEnabled) {
-                console.log("[AP] Start button clicked, AP enabled, checking AP connection status...");
+                console.log("[AP] Start button clicked, AP enabled, checking AP quiz status...");
 
-                if (selectedCustomQuizName && selectedCustomQuizName.startsWith("AP")) {
-                    // Check if quiz has been fetched and saved
-                    // Quiz is ready if: currentQuizId exists AND quizFetchedBeforeGameStart is true
-                    const isQuizReady = quizFetchedBeforeGameStart;
-
-                    if (!isQuizReady) {
-                        console.log("[AP] Quiz not fetched yet, preventing start.");
+                if (selectedCustomQuizName && selectedCustomQuizName.startsWith("AP ")) {
+                    if (!quizLoaded) {
+                        console.log("[AP] AP Quiz not loaded yet, preventing start.");
                         e.preventDefault();
                         e.stopPropagation();
                         e.stopImmediatePropagation();
 
                         messageDisplayer.displayMessage(
-                            "Quiz Not Ready",
-                            "Please connect to AP server before starting."
+                            "AP Quiz Not Ready",
+                            "Please wait for your selected AP quiz to load before starting"
                         );
                         return false;
                     } else {
-                        console.log("[AP] Quiz already fetched and ready, allowing start");
-                        // Quiz is ready, allow normal start
+						// Quiz is ready, allow normal start
+                        console.log("[AP] AP Quiz loaded, allowing start");
                     }
-                } // If no AP quiz selected, allow normal start
-            } // If AP not enabled, allow normal start
+                } else {
+					// If AP enabled but no AP Quiz selected, prevent starting to avoid cheesing checks
+					console.log("[AP] No AP Quiz selected, preventing start.");
+					e.preventDefault();
+					e.stopPropagation();
+					e.stopImmediatePropagation();
+
+					messageDisplayer.displayMessage(
+						"AP Quiz Not Selected",
+						"Please load an AP quiz or disable AMQArchipelago to continue."
+					);
+					return false;
+				}
+            } // If AMQ AP not enabled, allow normal start
         });
     });
 
@@ -930,26 +1004,36 @@ function hijackStartButton() {
                 }
 
                 if (amqAPEnabled) {
-                    console.log("[AP] Start button clicked, AP enabled, checking quiz status...");
+                    console.log("[AP] Start button clicked, AP enabled, checking AP Quiz status...");
 
                     if (selectedCustomQuizName && selectedCustomQuizName.startsWith("AP ")) {
-                        const isQuizReady = quizFetchedBeforeGameStart;
-
-                        if (!isQuizReady) {
-                            console.log("[AP] Quiz not fetched yet, preventing start.");
+                        if (!quizLoaded) {
+                            console.log("[AP] Quiz not loaded yet, preventing start.");
                             e.preventDefault();
                             e.stopPropagation();
                             e.stopImmediatePropagation();
 
                             messageDisplayer.displayMessage(
                                 "Quiz Not Ready",
-                                "Please wait for the AP quiz to be fetched before starting the game. The quiz will be automatically loaded when ready."
+								"Please wait for your selected AP quiz to load before starting"
                             );
                             return false;
                         } else {
-                            console.log("[AP] Quiz already fetched and ready, allowing start");
+							console.log("[AP] AP Quiz loaded, allowing start");
                         }
-                    }
+                    } else {
+						// If AP enabled but no AP Quiz selected, prevent starting to avoid cheesing checks
+						console.log("[AP] No AP Quiz selected, preventing start.");
+						e.preventDefault();
+						e.stopPropagation();
+						e.stopImmediatePropagation();
+
+						messageDisplayer.displayMessage(
+							"AP Quiz Not Selected",
+							"Please load an AP quiz or disable AMQArchipelago to continue."
+						);
+						return false;
+					}
                 }
             });
         }
@@ -959,9 +1043,9 @@ function hijackStartButton() {
 }
 
 function generateCommand() {
-    dataTemplate = `{"command":{"command":"save quiz","type":"quizCreator","data":{"quizSave":{"name":"AP test","description":"ew","tags":[],"ruleBlocks":[{"randomOrder":false,"songCount":100,"guessTime":{"guessTime":20,"extraGuessTime":0},"samplePoint":{"samplePoint":[0,100]},"playBackSpeed":{"playBackSpeed":1},"blocks":[{"connectUp":false,"annSongId":22042}],"duplicates":true,"guessModes":{"song":true,"tinyVideo":false,"blurVideo":false}}],"ruleBlockRandomOrder":true},"quizId":null}}}`;
+    let dataTemplate = `{"command":{"command":"save quiz","type":"quizCreator","data":{"quizSave":{"name":"AP Quiz","description":"yay","tags":[],"ruleBlocks":[{"randomOrder":false,"songCount":100,"guessTime":{"guessTime":20,"extraGuessTime":0},"samplePoint":{"samplePoint":[0,100]},"playBackSpeed":{"playBackSpeed":1},"blocks":[{"connectUp":false,"annSongId":22042}],"duplicates":true,"guessModes":{"song":true,"tinyVideo":false,"blurVideo":false}}],"ruleBlockRandomOrder":true},"quizId":null}}}`;
 
-    console.log("[AP] Generating Quiz #", currentIndex);
+    console.log(`[AP] Generating Quiz ${currentIndex}`);
     const data = JSON.parse(dataTemplate);
 	let quizBlock = data.command.data.quizSave.ruleBlocks[0];
 
@@ -976,6 +1060,7 @@ function generateCommand() {
     }
 
     if (songListNew === 0) {
+		// This might not happen ever
         console.error("[AP] Quiz has 0 songs, cannot save");
         sendSystemMessage("Cannot select quiz: The quiz has 0 songs unlocked. Please select another quiz.");
         return;
@@ -983,21 +1068,22 @@ function generateCommand() {
 
     data.command.data.quizSave.name = `AP Quiz ${currentIndex || "Final"} [${highScore[currentIndex] || 0} / ${songList[currentIndex]?.length || 0}]`
     quizBlock.songCount = songListNew.length;
-    //data.command.data.quizSave.description = name.value + " (" + port.value + ")";
+    data.command.data.quizSave.description = `${name.value} (${port.value})`;
     quizBlock.guessTime.guessTime = gameOptions.guess_time;
 
-    //Apply first trap of queuedTraps to lobby
+    // Apply first trap of queuedTraps to songList
     if (queuedTraps[0]) {
-        console.log("Applying Trap", queuedTraps[0]);
+        console.log(`[AP] Applying Trap ${queuedTraps[0]}`);
         let trapList = [];
 		let songListIndex = [];
+		//TODO: make an algorithmBlock template, and edit it in the trap cases so it only appears once
+        let algorithmBlock = {};
 		for (let i = 0; i < 10; i++) {
 			songListIndex.push(Math.floor(Math.random() * songListNew.length));
 		}
-        trapState = false;
         switch (queuedTraps[0]) {
             case OFFSET.ITEMS.TRAPS + 1 : // generic double speed
-				sendSystemMessage("⚠️ Double Speed Trap applied");
+				sendGlobalChatMessage("⚠️ Double Speed Trap applied");
 				for (let index of songListIndex) {
                     console.log(songListNew[index]);
                     console.log(songListNew[index].annSongId);
@@ -1007,11 +1093,11 @@ function generateCommand() {
                         annSongId: songListNew[index].annSongId,
                         playBackSpeed: {playBackSpeed: 2}
                     };
-					songListNew[index] = trapSong
+					songListNew[index] = trapSong;
 				}
                 break;
             case OFFSET.ITEMS.TRAPS + 2 : // vuhr trap uganda
-				sendSystemMessage("⚠️ UGANDA MUSIC QUIZ Trap applied (by: VuhrCulls)");
+				sendGlobalChatMessage("⚠️ UGANDA MUSIC QUIZ Trap applied (by: VuhrCulls)");
 				trapList = [
 					[43186, 24],
 					[14098, 22],
@@ -1054,7 +1140,6 @@ function generateCommand() {
 					[6635, 33],
 					[46419, 11],
 				];
-				// TODO: TEST IF THIS WORKS
 				for (let index of songListIndex) {
 					let trapIndex = Math.floor(Math.random() * trapList.length);
 					songListNew[index] = {
@@ -1067,33 +1152,32 @@ function generateCommand() {
 				}
                 break;
             case OFFSET.ITEMS.TRAPS + 3 : // fey trap 1 idols
-				sendSystemMessage("⚠️ IDOLS WOOOO Trap applied (by: FeyFey)");
+				sendGlobalChatMessage("⚠️ IDOLS WOOOO Trap applied (by: FeyFey)");
 				trapList = [12612, 14069, 7490, 12308, 17902, 34476, 36587, 8637, 11473, 14206, 40383, 42812, 15213, 43228, 11452, 13052];
+				shuffle(trapList);
 				for (let index of songListIndex) {
-					let trapIndex = Math.floor(Math.random() * trapList.length);
 					songListNew[index] = {
 						connectUp: false,
 						locked: false,
-						annSongId: trapList[trapIndex]
+						annSongId: trapList.pop()
 					};
-					trapList.splice(trapIndex, 1);
 				}
                 break;
             case OFFSET.ITEMS.TRAPS + 4 : // fey trap 2 vn
-				sendSystemMessage("⚠️ VN Artists Trap applied (by: FeyFey)");
+				sendGlobalChatMessage("⚠️ VN Artists Trap applied (by: FeyFey)");
 				trapList = [8967, 20901, 5422, 10941, 6226, 7166, 7282, 27882, 6341, 6342, 7889, 8553, 2195, 2453, 7810, 8885];
+				shuffle(trapList);
 				for (let index of songListIndex) {
 					let trapIndex = Math.floor(Math.random() * trapList.length);
 					songListNew[index] = {
 						connectUp: false,
 						locked: false,
-						annSongId: trapList[trapIndex]
+						annSongId: trapList.pop()
 					};
-					trapList.splice(trapIndex, 1);
 				}
                 break;
-			case OFFSET.ITEMS.TRAPS + 5 : // generic 2+8s end sample, needs to be fixed
-				sendSystemMessage("⚠️ 2+8s End Sample Trap applied");
+			case OFFSET.ITEMS.TRAPS + 5 : // generic 2+8s end sample
+				sendGlobalChatMessage("⚠️ 2+8s End Sample Trap applied");
                 for (let index of songListIndex) {
                     let trapSong = {
                         connectUp: false,
@@ -1105,11 +1189,11 @@ function generateCommand() {
                             extraGuessTime: 8
                         }
                     };
-					songListNew[index] = trapSong
+					songListNew[index] = trapSong;
 				}
                 break;
 			case OFFSET.ITEMS.TRAPS + 6 : // sewim trap org
-				sendSystemMessage("⚠️ ORG Trap applied (by: Sewim)");
+				sendGlobalChatMessage("⚠️ ORG Trap applied (by: Sewim)");
                 for (let index of songListIndex) {
                     let trapSong = {
                         connectUp: false,
@@ -1120,23 +1204,294 @@ function generateCommand() {
                             extraGuessTime: 15
                         }
                     };
-					songListNew[index] = trapSong
+					songListNew[index] = trapSong;
 				}
                 break;
             case OFFSET.ITEMS.TRAPS + 7 : //alice trap random chanting
-                sendSystemMessage("⚠️ Random Chanting Trap applied (by: Alice)");
-                sendSystemMessage("⚠️ Algorithm Block Trap detected - Unique SongID Checks temporarily disabled");
+                sendGlobalChatMessage("⚠️ Random Chanting Trap applied (by: Alice)");
                 // TODO: Disgustingly long Algorithm block
-                songListNew.unshift({"locked":false,"settings":{"tags":[],"type":{"tv":true,"ona":true,"ova":true,"movie":true,"special":true},"genre":[],"vintage":{"standardValue":{"years":[1924,2026],"seasons":[0,3]},"advancedValueList":[]},"songType":{"advancedValue":{"random":10,"endings":0,"inserts":0,"openings":0},"standardValue":{"endings":true,"inserts":true,"openings":true}},"modifiers":{"dubSongs":true,"duplicates":true,"rebroadcastSongs":true},"animeScore":{"advancedOn":false,"advancedValue":[true,true,true,true,true,true,true,true,true],"standardValue":[2,10]},"playerScore":{"advancedOn":false,"advancedValue":[true,true,true,true,true,true,true,true,true,true],"standardValue":[1,10]},"numberOfSongs":10,"songSelection":{"advancedValue":{"random":10,"watched":0,"unwatched":0},"standardValue":1},"songPopularity":{"advancedOn":false,"advancedValue":[0,100],"standardValue":{"liked":true,"mixed":true,"disliked":true}},"animePopularity":{"advancedOn":false,"advancedValue":[1,9999],"standardValue":5},"songDifficulity":{"advancedOn":false,"advancedValue":[0,100],"standardValue":{"easy":true,"hard":true,"expert":true,"medium":true,"beginner":true}},"endingCategories":{"chanting":true,"standard":false,"character":false,"instrumental":false},"insertCategories":{"chanting":true,"standard":false,"character":false,"instrumental":false},"openingCategories":{"chanting":true,"standard":false,"character":false,"instrumental":false},"watchedDistribution":1},"connectUp":false});
-                quizBlock.randomOrder = true;
-                trapState = true;
+				algorithmBlock = {"locked":false,"settings":{"tags":[],"type":{"tv":true,"ona":true,"ova":true,"movie":true,"special":true},"genre":[],"vintage":{"standardValue":{"years":[1924,2026],"seasons":[0,3]},"advancedValueList":[]},"songType":{"advancedValue":{"random":1,"endings":0,"inserts":0,"openings":0},"standardValue":{"endings":true,"inserts":true,"openings":true}},"modifiers":{"dubSongs":true,"duplicates":true,"rebroadcastSongs":true},"animeScore":{"advancedOn":false,"advancedValue":[true,true,true,true,true,true,true,true,true],"standardValue":[2,10]},"playerScore":{"advancedOn":false,"advancedValue":[true,true,true,true,true,true,true,true,true,true],"standardValue":[1,10]},"numberOfSongs":1,"songSelection":{"advancedValue":{"random":1,"watched":0,"unwatched":0},"standardValue":1},"songPopularity":{"advancedOn":false,"advancedValue":[0,100],"standardValue":{"liked":true,"mixed":true,"disliked":true}},"animePopularity":{"advancedOn":false,"advancedValue":[1,9999],"standardValue":5},"songDifficulity":{"advancedOn":false,"advancedValue":[0,100],"standardValue":{"easy":true,"hard":true,"expert":true,"medium":true,"beginner":true}},"endingCategories":{"chanting":true,"standard":false,"character":false,"instrumental":false},"insertCategories":{"chanting":true,"standard":false,"character":false,"instrumental":false},"openingCategories":{"chanting":true,"standard":false,"character":false,"instrumental":false},"watchedDistribution":1},"connectUp":false};
+				for (let index of songListIndex) {
+					songListNew[index] = algorithmBlock;
+				}
+                break;
+			case OFFSET.ITEMS.TRAPS + 8 : //wyatt trap random 0-10
+                sendGlobalChatMessage("⚠️ Random 0-10 Diff Trap applied (by: Wyatt)");
+                // TODO: Disgustingly long Algorithm block
+				algorithmBlock = {"locked":false,"settings":{"tags":[],"type":{"tv":true,"ona":true,"ova":true,"movie":true,"special":true},"genre":[],"vintage":{"standardValue":{"years":[1924,2026],"seasons":[0,3]},"advancedValueList":[]},"songType":{"advancedValue":{"random":1,"endings":0,"inserts":0,"openings":0},"standardValue":{"endings":true,"inserts":true,"openings":true}},"modifiers":{"dubSongs":true,"duplicates":true,"rebroadcastSongs":true},"animeScore":{"advancedOn":false,"advancedValue":[true,true,true,true,true,true,true,true,true],"standardValue":[2,10]},"playerScore":{"advancedOn":false,"advancedValue":[true,true,true,true,true,true,true,true,true,true],"standardValue":[1,10]},"numberOfSongs":1,"songSelection":{"advancedValue":{"random":1,"watched":0,"unwatched":0},"standardValue":1},"songPopularity":{"advancedOn":false,"advancedValue":[0,100],"standardValue":{"liked":true,"mixed":true,"disliked":true}},"animePopularity":{"advancedOn":false,"advancedValue":[1,9999],"standardValue":5},"songDifficulity":{"advancedOn":true,"advancedValue":[0,10],"standardValue":{"easy":true,"hard":true,"expert":true,"medium":true,"beginner":true}},"endingCategories":{"chanting":true,"standard":true,"character":true,"instrumental":true},"insertCategories":{"chanting":true,"standard":true,"character":true,"instrumental":true},"openingCategories":{"chanting":true,"standard":true,"character":true,"instrumental":true},"watchedDistribution":1},"connectUp":false};
+				for (let index of songListIndex) {
+					songListNew[index] = algorithmBlock;
+				}
+                break;
+			case OFFSET.ITEMS.TRAPS + 9 : //flato trap random op 2020+
+                sendGlobalChatMessage("⚠️ Random OP 2020+ Trap applied (by: Flato)");
+                // TODO: Disgustingly long Algorithm block
+				algorithmBlock = {"locked":false,"settings":{"tags":[],"type":{"tv":true,"ona":true,"ova":true,"movie":true,"special":true},"genre":[],"vintage":{"standardValue":{"years":[2020,2026],"seasons":[0,3]},"advancedValueList":[]},"songType":{"advancedValue":{"random":0,"endings":0,"inserts":0,"openings":1},"standardValue":{"endings":false,"inserts":false,"openings":true}},"modifiers":{"dubSongs":true,"duplicates":true,"rebroadcastSongs":true},"animeScore":{"advancedOn":false,"advancedValue":[true,true,true,true,true,true,true,true,true],"standardValue":[2,10]},"playerScore":{"advancedOn":false,"advancedValue":[true,true,true,true,true,true,true,true,true,true],"standardValue":[1,10]},"numberOfSongs":1,"songSelection":{"advancedValue":{"random":1,"watched":0,"unwatched":0},"standardValue":1},"songPopularity":{"advancedOn":false,"advancedValue":[0,100],"standardValue":{"liked":true,"mixed":true,"disliked":true}},"animePopularity":{"advancedOn":false,"advancedValue":[1,9999],"standardValue":5},"songDifficulity":{"advancedOn":false,"advancedValue":[0,100],"standardValue":{"easy":true,"hard":true,"expert":true,"medium":true,"beginner":true}},"endingCategories":{"chanting":true,"standard":true,"character":true,"instrumental":true},"insertCategories":{"chanting":true,"standard":true,"character":true,"instrumental":true},"openingCategories":{"chanting":true,"standard":true,"character":true,"instrumental":true},"watchedDistribution":1},"connectUp":false};
+				for (let index of songListIndex) {
+					songListNew[index] = algorithmBlock;
+				}
+                break;
+			// case OFFSET.ITEMS.TRAPS + 10 : //vuhrculls trap fake tour ping, doesn't affect songList
+			case OFFSET.ITEMS.TRAPS + 11 : //lightning trap amamiya sora
+				sendGlobalChatMessage("⚠️ Sora Amamiya Solos + TrySail + TRINITYAiLE Trap applied (by: Lightning)");
+				trapList = [
+					13694,
+					14085,
+					14088,
+					14567,
+					14748,
+					14795,
+					14941,
+					15251,
+					15428,
+					15682,
+					15906,
+					16136,
+					16244,
+					17694,
+					19245,
+					20192,
+					22522,
+					26046,
+					26308,
+					27389,
+					30746,
+					31101,
+					31439,
+					31695,
+					32531,
+					32532,
+					32611,
+					33055,
+					33352,
+					33364,
+					34597,
+					35090,
+					35091,
+					35920,
+					36343,
+					37463,
+					39813,
+					40120,
+					41237,
+					42703,
+					43306,
+					44327,
+					45452,
+					46304,
+					46711,
+					48052,
+					48705,
+					49579,
+				];
+				shuffle(trapList);
+				for (let index of songListIndex) {
+					songListNew[index] = {
+						connectUp: false,
+						locked: false,
+						annSongId: trapList.pop()
+					};
+				}
+                break;
+			case OFFSET.ITEMS.TRAPS + 12 : //paperyoshi trap china haha
+				sendGlobalChatMessage("⚠️ China HaHa Trap applied (by: paperyoshi10)");
+				trapList = [
+					46753,
+					46754,
+					46859,
+					46860,
+					46861,
+					46862,
+					46863,
+					46864,
+					46755,
+					46756,
+					47394,
+					47395,
+					47396,
+					47397,
+					16248,
+					26214,
+					20254,
+					20255,
+					45000,
+					46317,
+					44947,
+					44999,
+					45152,
+					45045,
+					45164,
+					45190,
+					45313,
+					45368,
+					45369,
+					45820,
+					45896,
+					46108,
+					46211,
+					46291,
+					46313,
+					46314,
+					46315,
+					46316,
+					46760,
+					46761,
+					46763,
+					46762,
+					46764,
+					46765,
+					46766,
+					46110,
+					46788,
+					46711,
+					46111,
+					46712,
+					48001,
+					48002,
+					47999,
+					16082,
+					16083,
+					18089,
+					18434,
+					18090,
+					19945,
+					20043,
+					20415,
+					20912,
+					46778,
+					46779,
+					47004,
+					46784,
+					46781,
+					46782,
+					46783,
+					47019,
+					47565,
+					47566,
+					47567,
+					47568,
+					47569,
+					47570,
+					47798,
+					48024,
+					48025,
+					46715,
+					46716,
+					46790,
+					46789,
+					46792,
+					46791,
+					46870,
+					46871,
+					46872,
+					46873,
+					46874,
+					46875,
+					46876,
+					16240,
+					18007,
+					16241,
+					16771,
+					18477,
+					16417,
+					18465,
+					16418,
+					17816,
+					49157,
+					18466,
+					18467,
+					49159,
+					49160,
+					46739,
+					46740,
+					18453,
+					18454,
+					18455,
+					18456,
+					46717,
+					46718,
+					46785,
+					46786,
+					46787,
+					16775,
+					19840,
+					38943,
+					38944,
+					46348,
+					46349,
+					46738,
+					46737,
+					46773,
+					46774,
+					46865,
+					46866,
+					46867,
+					46868,
+					46767,
+					46768,
+					46741,
+					46746,
+					46750,
+					48621,
+					46742,
+					49324,
+					49899,
+					46743,
+					46747,
+					46751,
+					48622,
+					46749,
+					49900,
+					46744,
+					46745,
+					50201,
+					46818,
+					47954,
+					46771,
+					46772,
+					47953,
+					48137,
+					50321,
+					50322,
+					46735,
+					46736,
+					46803,
+					46802,
+					46732,
+					46731,
+					46720,
+					46721,
+					48052,
+					48053,
+					47941,
+					46691,
+					47942,
+					47943,
+					47944,
+					47945,
+					47946,
+					27837,
+					27838,
+					50135,
+					50136,
+					50311,
+					5435,
+				];
+				shuffle(trapList);
+				for (let index of songListIndex) {
+					songListNew[index] = {
+						connectUp: false,
+						locked: false,
+						annSongId: trapList.pop()
+					};
+				}
                 break;
         }
     }
 
     quizBlock.blocks = songListNew;
 
-    //Update current song list for use with annsongid unique correct checks
+    //Update currentList for use with annsongid unique correct checks
     currentList = [];
     for (let song of songListNew) {
         currentList.push(song.annSongId);
@@ -1156,7 +1511,7 @@ function shuffle(array) {
         array[m] = array[i];
         array[i] = t;
     }
-
+	
     return array;
 }
 
@@ -1180,7 +1535,7 @@ function sendGlobalChatMessage(message) {
 
 function requestQuizList() {
     quizListAttempts++;
-    console.log("[AP] Sending quiz list request, attempt:", quizListAttempts);
+    console.log(`[AP] Sending quiz list request - Attempt #${quizListAttempts}`);
     socket.sendCommand({
         command: "load builder quizzes",
         type: "quizCreator"
@@ -1201,8 +1556,6 @@ function requestQuizList() {
 }
 
 function handleQuizListResponse(payload) {
-    console.log("[AP] Received quiz list response:", payload);
-
     if (!isWaitingForQuizList) {
         console.log("[AP] Ignoring quiz list response (not waiting)");
         return;
@@ -1216,14 +1569,9 @@ function handleQuizListResponse(payload) {
     let existingQuiz = null;
     if (quizName) {
         existingQuiz = quizzes.find(q => q.name === quizName);
-
-        // If no exact match and the new quiz starts with "AP ",
-        // look for ANY quiz starting with "AP " to overwrite to save space
+		// If no existing match, find any quiz that starts with AP
         if (!existingQuiz && quizName.startsWith("AP ")) {
             existingQuiz = quizzes.find(q => q.name.startsWith("AP "));
-            if (existingQuiz) {
-                console.log("[AP] No exact match, but found another AP quiz to overwrite:", existingQuiz.name);
-            }
         }
     }
 
@@ -1239,21 +1587,13 @@ function handleQuizListResponse(payload) {
 }
 
 function saveQuiz(data, quizId) {
-    console.log("[AP] Saving quiz, existing quiz ID:", quizId);
-
     const command = JSON.parse(JSON.stringify(data.command));
-    const quizName = command.data.quizSave.name;
 
     if (quizId !== null) {
         command.data.quizId = quizId;
-        console.log("[AP] Updating existing quiz with ID:", quizId);
-    } else {
-        console.log("[AP] Creating new quiz (quizId: null)");
-    }
+	}
 
-    console.log("[AP] Quiz name:", quizName);
-    console.log("[AP] Song blocks count:", command.data.quizSave.ruleBlocks[0].blocks.length);
-    console.log("[AP] Full command to send to AMQ:", JSON.stringify(command, null, 2));
+    console.log("[AP] Full save command to send to AMQ: ", JSON.stringify(command, null, 2));
 
     // Temporarily unbind AMQ's quiz save listener to prevent errors when quiz creator UI isn't open
     // AMQ's customQuizCreator.quizSaveListener tries to access modal data that doesn't exist
@@ -1291,19 +1631,15 @@ function saveQuiz(data, quizId) {
 function applyQuizToLobby(quizId, quizName) {
     console.log("[AP] Applying quiz to lobby, quiz ID:", quizId, "quiz name:", quizName);
 
-    // Set flag to prevent infinite loop when applying quiz triggers settings change
-    isApplyingRoomSettingsQuiz = true;
-
-    console.log("[AP] Sending community mode command...");
     const communityModeCommand = {
         type: "lobby",
         command: "change game settings",
         data: {
-            settingChanges: {},
+			settingChanges: {},
             communityMode: true
         }
     };
-    console.log("[AP] Full community mode command:", JSON.stringify(communityModeCommand, null, 2));
+	console.log("[AP] Sending community mode command: ", communityModeCommand);
     socket.sendCommand(communityModeCommand);
 
     setTimeout(() => {
@@ -1315,37 +1651,40 @@ function applyQuizToLobby(quizId, quizName) {
                 quizId: quizId
             }
         };
-        console.log("[AP] Full select quiz command:", JSON.stringify(selectQuizCommand, null, 2));
         socket.sendCommand(selectQuizCommand);
 
         console.log("[AP] Quiz applied");
-
-        // Clear the flag after quiz is applied
-        setTimeout(() => {
-            isApplyingRoomSettingsQuiz = false;
-        }, 100);
+		sendGlobalChatMessage(`✅ ${gameOptions.quiz_types[currentIndex - 1] || "Final"} Quiz ready! Press Start to begin.`);
     }, 500);
 }
 
 function setupListeners() {
-    console.log("[AP] Setting up event listeners...");
-
+    console.log("[AP] Setting up event listeners");
+	
     new Listener("quiz end result", (payload) => {
-        // Reset quiz fetched flag when quiz ends (allows loading new quiz for next game)
-        quizFetchedBeforeGameStart = false;
+        // Reset quizLoaded to re-bind start button
+        quizLoaded = false;
 		// Played through first trap, cycle to next trap in queue
-		queuedTraps.shift();
-        queuedTraps.push(...heldTraps);
-        heldTraps = [];
+		let playedTrap = queuedTraps[0];
+		let resolvedTraps = queuedTraps.filter(traps => traps != playedTrap);
+		queuedTraps = resolvedTraps;
+		console.log(`[AP] Traps cycled, removing ${playedTrap}`);
+		
+		// Resolve trap amnesty in inventory
+        if (trapAmnesty === true) {
+			playedTrap = queuedTraps[0];
+			resolvedTraps = queuedTraps.filter(traps => traps != playedTrap);
+			queuedTraps = resolvedTraps;
+			console.log(`[AP] Trap Amnesty resolved, also removing ${playedTrap}`);
+        }
+		console.log("[AP] Current Trap List: ", queuedTraps);
         save();
-        console.log("[AP] Quiz end result, reset quiz fetched flag");
     }).bindListener();
 
     new Listener("quiz over", (payload) => {
-        // Reset quiz fetched flag when quiz ends (allows re-roll for next game)
-        quizFetchedBeforeGameStart = false;
+        // Reset quizLoaded to re-bind start button
+        quizLoaded = false;
 
-        console.log("[AP] Quiz over, reset quiz fetched flag");
         if (amqAPEnabled) {
             generateCommand();
         }
@@ -1353,7 +1692,7 @@ function setupListeners() {
     }).bindListener();
 
     new Listener("custom quiz selected", (payload) => {
-        console.log("[AP] Custom quiz selected event received:", payload);
+        console.log("[AP] Custom quiz selected event received: ", payload);
         const quizDesc = payload.data?.quizDescription || payload.quizDescription;
         if (quizDesc) {
             selectedCustomQuizName = quizDesc.name;
@@ -1365,30 +1704,25 @@ function setupListeners() {
     }).bindListener();
 
     new Listener("save custom quiz", (payload) => {
-        console.log("[AP] Save custom quiz response received:", payload);
+        console.log("[AP] Save custom quiz response received: ", payload);
 
         if (payload.success) {
             const newQuizId = payload.quizId;
-            const quizName = payload.quizSave?.name || currentQuizData?.command?.data?.quizSave?.name || "Unknown Quiz";
-            console.log("[AP] Quiz saved successfully with ID:", newQuizId);
+            const quizName = payload.quizSave?.name || "Unknown Quiz";
+            console.log(`[AP] Quiz saved successfully with ID: ${newQuizId}`);
 
-            // Mark that quiz was fetched/saved before game start to prevent re-roll on Start
-            quizFetchedBeforeGameStart = true;
-            console.log("[AP] Quiz saved before game start, flag set to prevent re-roll");
-
-            const songCount = payload.quizSave?.ruleBlocks?.[0]?.blocks?.length || 0;
-            if (songCount > 0) {
-                sendSystemMessage(`✅ ${gameOptions.quiz_types[currentIndex - 1] || "Final"} Quiz ready! ${songCount} song${songCount !== 1 ? 's' : ''} loaded. Press Start to begin.`);
-            } else { //does this ever happen?
-                sendSystemMessage("✅ Quiz ready! Press Start to begin.");
-            }
-
+			// Set quizLoaded flag to allow start button
+            quizLoaded = true;
+			
             applyQuizToLobby(newQuizId, quizName);
             save();
 
         } else {
             console.error("[AP] Save quiz command failed:", payload);
-            messageDisplayer.displayMessage("Quiz Save Failed", "The quiz failed to save. This is likely due to insufficient community quiz slots (need at least 1). Please delete an old quiz and try again.");
+            messageDisplayer.displayMessage(
+				"Quiz Save Failed",
+				"The quiz failed to save. This is likely due to insufficient community quiz slots (need at least 1). Please delete an old quiz and try again."
+			);
         }
     }).bindListener();
 
@@ -1412,47 +1746,43 @@ function setupListeners() {
             // Check if message is a command
             const msgLower = message.message.toLowerCase();
             if (msgLower.startsWith('/ap')) {
-                // Commands that work locally for everyone (info, sources, dist)
-                const localCommands = ['reconnect'];
-                const commandParts = msgLower.split(' ');
-                const commandName = commandParts[1];
-                const isLocalCommand = localCommands.includes(commandName);
+				const localCommands = ['reconnect'];
+				const commandParts = msgLower.split(' ');
+				const commandName = commandParts[1];
+				const isLocalCommand = localCommands.includes(commandName);
 
-                // Other commands require lobby and host status
-                if (typeof lobby !== 'undefined' && lobby.inLobby) {
-                    // Get the sender's game player ID
-                    const senderPlayer = Object.values(quiz?.players || {}).find(p => p._name === message.sender);
-                    // Check if sender is host: either player object has host flag, or sender is self and lobby says we're host
-                    const isHost = senderPlayer?.host === true || (message.sender === selfName && lobby.isHost === true);
+				// Check if sender in lobby and is host
+				if (typeof lobby !== 'undefined' && lobby.inLobby) {
+					const senderPlayer = Object.values(quiz?.players || {}).find(p => p._name === payload.sender);
+					// Check if sender is host: either player object has host flag, or sender is self and lobby says we're host
+					const isHost = senderPlayer?.host === true || (payload.sender === selfName && lobby.isHost === true);
 
-                    if (isHost) {
-                        handleChatCommand(msgLower);
-                    } else if (message.sender === selfName) {
-                        // If self but not host, show error
-                        sendSystemMessage("⚠️ Only the room host can use AP commands.");
-                    }
-                } else if (message.sender === selfName) {
-                    // If not in lobby but command is from self, try to handle it anyway
-                    // This handles edge cases where lobby state might not be properly initialized
-                    handleChatCommand(msgLower);
-                }
-            }
+					if (isHost) {
+						handleChatCommand(msgLower);
+					} else if (payload.sender === selfName) {
+						// If self but not host, show error
+						sendSystemMessage("⚠️ Only the room host can use AP commands.");
+					}
+				} else if (payload.sender === selfName) {
+					// If not in lobby but command is from self, try to handle it anyway
+					// i.e. reconnect command when host gets passed
+					handleChatCommand(msgLower);
+				}
+			}
         }
     }).bindListener();
 
     new Listener("Game Chat Message", (payload) => {
-        // Check if message is a command
         const msgLower = payload.message.toLowerCase();
+		// Check if message is a command
         if (msgLower.startsWith('/ap')) {
-            // Commands that work locally for everyone (info, sources, dist)
             const localCommands = ['reconnect'];
             const commandParts = msgLower.split(' ');
             const commandName = commandParts[1];
             const isLocalCommand = localCommands.includes(commandName);
 
-            // Other commands require lobby and host status
+            // Check if sender in lobby and is host
             if (typeof lobby !== 'undefined' && lobby.inLobby) {
-                // Get the sender's game player ID
                 const senderPlayer = Object.values(quiz?.players || {}).find(p => p._name === payload.sender);
                 // Check if sender is host: either player object has host flag, or sender is self and lobby says we're host
                 const isHost = senderPlayer?.host === true || (payload.sender === selfName && lobby.isHost === true);
@@ -1465,7 +1795,7 @@ function setupListeners() {
                 }
             } else if (payload.sender === selfName) {
                 // If not in lobby but command is from self, try to handle it anyway
-                // This handles edge cases where lobby state might not be properly initialized
+				// i.e. reconnect command when host gets passed
                 handleChatCommand(msgLower);
             }
         }
@@ -1474,61 +1804,74 @@ function setupListeners() {
     new Listener("play next song", (payload) => {
         if (payload && payload.songNumber) {
             currentSongNumber = payload.songNumber;
-            console.log("[AP] Current song number:", currentSongNumber);
+            console.log(`[AP] Current song number: ${currentSongNumber}`);
         }
     }).bindListener();
 
     new Listener("answer results", (data) => {
+		// Check if amqAP enabled and an AP quiz is loaded
         if (!amqAPEnabled || !selectedCustomQuizName || !selectedCustomQuizName.startsWith("AP ")) {
-            console.log("caught by selectedquiz variables");
             return;
         }
 
         // Only host can send AP checks
         if (typeof lobby !== 'undefined' && lobby.inLobby && !lobby.isHost) {
-            console.log("caught by whatever tf this is");
             return;
         }
 
         let isCorrect = quiz.isSpectator ? false : data.players.find(player => player.gamePlayerId === quiz.ownGamePlayerId)?.correct;
         if (isCorrect) {
+			
+			let currentSongId = currentList[currentSongNumber - 1];
+			
+			// Add to correctCount length
             if (!correctCount.includes(currentSongNumber)) {
                 correctCount.push(currentSongNumber);
             }
-            let currentSongId = currentList[currentSongNumber - 1];
 
-            if (songList[0]?.includes(currentSongId) && !correctList.includes(currentSongId) && !trapState) {
-                console.log("[AP] Unique Correct annSongId: [", currentSongId, "]");
+			// Song Sanity Checks
+            if (songList[0]?.includes(currentSongId) && !correctList.includes(currentSongId)) {
+                console.log(`[AP] Unique Correct annSongId: [${currentSongId}]`);
                 correctList.push(currentSongId);
                 try {
                     sendCheckIdToAp(OFFSET.LOCATIONS.SONG + correctList.length);
                 } catch (e) {
-                    console.error("[AP] check did not send");
+                    console.error(`[AP] Check ${OFFSET.LOCATIONS.SONG + correctList.length} did not send`);
                     correctList.pop();
                 }
             }
+			// High Score Checks
             if (correctCount.length > (highScore[currentIndex] ??= [])) {
-                console.log("[AP] New High Score detected [",correctCount.length, "/",songList[currentIndex].length,"]");
-                if (currentIndex === 0) {
+                console.log(`[AP] New High Score for Quiz ${currentIndex}: [${correctCount.length}/${songList[currentIndex].length}]`);
+                if (currentIndex == 0) {
+					console.log(`Final Quiz yay`);
                     try {
                         sendCheckIdToAp(correctCount.length + OFFSET.LOCATIONS.FINAL);
                         highScore[currentIndex] = correctCount.length;
-                        console.log("Current High Score:", highScore[currentIndex]);
                     } catch (e) {
-                        console.error("[AP] check did not send");
+                        console.error(`[AP] Check ${correctCount.length + OFFSET.LOCATIONS.FINAL} did not send`);
                         correctCount.pop();
                     }
                 } else {
                     try {
-                        sendCheckIdToAp(correctCount.length + (OFFSET.LOCATIONS.QUIZ * currentIndex));
+                        sendCheckIdToAp(correctCount.length + OFFSET.LOCATIONS.QUIZ + (100000 * currentIndex));
                         highScore[currentIndex] = correctCount.length;
-                        console.log("Current High Score:", highScore[currentIndex]);
                     } catch (e) {
-                        console.error("[AP] check did not send");
+                        console.error(`[AP] Check ${correctCount.length + OFFSET.LOCATIONS.QUIZ + (100000 * currentIndex)} did not send`);
                         correctCount.pop();
                     }
+					// Check for quiz clears
+					if (highScore[currentIndex] >= Math.ceil(gameOptions.quiz_counts[currentIndex - 1] * gameOptions.quiz_goal / 100) && !clearItems.includes(currentIndex)) {
+						clearItems.push(currentIndex);
+						console.log(`[AP] Quiz ${currentIndex} cleared!`, clearItems);
+					}
                 }
-            }
+				console.log(
+`[AP] High Scores Updated!
+Current Quiz (${currentIndex}): ${highScore[currentIndex]}/${songList[currentIndex].length}
+All High Scores: ${highScore}`
+				);
+			}
             save();
         }
     }).bindListener();
@@ -1546,7 +1889,7 @@ function handleChatCommand(msg) {
 
 		// Disable script in restricted modes (Jam, Ranked, Themed)
 		if (shouldDisableScript()) {
-			sendSystemMessage("⚠️ AMQ AP is disabled in Jam, Ranked, and Themed modes.");
+			sendSystemMessage("⚠️ AMQArchipelago is disabled in Jam, Ranked, and Themed modes.");
 			amqAPEnabled = false;
 			updateToggleButton();
 			return;
@@ -1554,20 +1897,20 @@ function handleChatCommand(msg) {
 
 		// Only host can toggle AMQ AP via command
 		if (typeof lobby !== 'undefined' && lobby.inLobby && !lobby.isHost) {
-			sendSystemMessage("⚠️ Only the room host can enable or configure AMQ AP.");
+			sendSystemMessage("⚠️ Only the room host can enable or configure AMQArchipelago.");
 			return;
 		}
 		amqAPEnabled = true;
 		updateToggleButton();
         selectedCustomQuizName = "AP Reconnect";
-		sendSystemMessage("AMQ AP " + (amqAPEnabled ? "enabled" : "disabled"));
+		sendSystemMessage(`AMQArchipelago ${amqAPEnabled ? "enabled" : "disabled"}`);
     }
 }
 
 function createHubModalHTML() {
   return `
         <div class="modal fade" id="amqAPHubModal" tabindex="-1" role="dialog">
-            <div class="modal-dialog" role="document" style="width: 800px;">
+            <div class="modal-dialog" role="document" style="width: 1000px;">
                 <div class="modal-content">
                     <div class="modal-header">
                         <button type="button" class="close" data-dismiss="modal" aria-label="Close">
@@ -1580,13 +1923,13 @@ function createHubModalHTML() {
                         <div id="amqAPQuizSelect" class="gmsModeContainer clickAble" style="flex: 1; position: relative;">
                              <img class="gmsModeImage" src="https://cdn.animemusicquiz.com/v1/ui/game-categories/250px/solo.webp">
                              <div class="gmsModeDescription">
-                                 Select AP Quiz Type
+                                 Select AP Quiz Type, clear at ${gameOptions.quiz_goal}% correct
                              </div>
                              <div class="gmsModeName">
-                                 AP Quiz Select
+                                 AP Quiz
                              </div>
-                             <div class="amqAPHubOverlay" style="display: none; position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.9); flex-direction: column; justify-content: center; align-items: center; gap: 10px; border-radius: 10px; z-index: 10;">
-                                 <button class="btn btn-primary amqAPHubQuizBtn Quiz01" style="width: 80%;">${gameOptions.quiz_types[0]} [${highScore[1] || 0} / ${songList[1]?.length || 0}]</button>
+                             <div class="amqAPHubOverlay" style="overflow-y: auto; display: none; position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.9); flex-direction: column; justify-content: flex-start; align-items: center; gap: 10px; border-radius: 10px; z-index: 10;">
+                                 <button class="btn btn-primary amqAPHubQuizBtn Quiz01" style="width: 80%; margin-top: 25px;">${gameOptions.quiz_types[0] || "N/A"} [${highScore[1] || 0} / ${songList[1]?.length || 0}]</button>
                                  <button class="btn btn-primary amqAPHubQuizBtn Quiz02" style="width: 80%;">${gameOptions.quiz_types[1] || "N/A"} [${highScore[2] || 0} / ${songList[2]?.length || 0}]</button>
                                  <button class="btn btn-primary amqAPHubQuizBtn Quiz03" style="width: 80%;">${gameOptions.quiz_types[2] || "N/A"} [${highScore[3] || 0} / ${songList[3]?.length || 0}]</button>
                                  <button class="btn btn-primary amqAPHubQuizBtn Quiz04" style="width: 80%;">${gameOptions.quiz_types[3] || "N/A"} [${highScore[4] || 0} / ${songList[4]?.length || 0}]</button>
@@ -1596,6 +1939,46 @@ function createHubModalHTML() {
                                  <button class="btn btn-primary amqAPHubQuizBtn Quiz08" style="width: 80%;">${gameOptions.quiz_types[7] || "N/A"} [${highScore[8] || 0} / ${songList[8]?.length || 0}]</button>
                                  <button class="btn btn-primary amqAPHubQuizBtn Quiz09" style="width: 80%;">${gameOptions.quiz_types[8] || "N/A"} [${highScore[9] || 0} / ${songList[9]?.length || 0}]</button>
                                  <button class="btn btn-primary amqAPHubQuizBtn Quiz10" style="width: 80%;">${gameOptions.quiz_types[9] || "N/A"} [${highScore[10] || 0} / ${songList[10]?.length || 0}]</button>
+								 <button class="btn btn-primary amqAPHubQuizBtn Quiz11" style="width: 80%;">${gameOptions.quiz_types[10] || "N/A"} [${highScore[11] || 0} / ${songList[11]?.length || 0}]</button>
+								 <button class="btn btn-primary amqAPHubQuizBtn Quiz12" style="width: 80%;">${gameOptions.quiz_types[11] || "N/A"} [${highScore[12] || 0} / ${songList[12]?.length || 0}]</button>
+								 <button class="btn btn-primary amqAPHubQuizBtn Quiz13" style="width: 80%;">${gameOptions.quiz_types[12] || "N/A"} [${highScore[13] || 0} / ${songList[13]?.length || 0}]</button>
+								 <button class="btn btn-primary amqAPHubQuizBtn Quiz14" style="width: 80%;">${gameOptions.quiz_types[13] || "N/A"} [${highScore[14] || 0} / ${songList[14]?.length || 0}]</button>
+								 <button class="btn btn-primary amqAPHubQuizBtn Quiz15" style="width: 80%;">${gameOptions.quiz_types[14] || "N/A"} [${highScore[15] || 0} / ${songList[15]?.length || 0}]</button>
+                                 <button class="btn btn-sm btn-danger amqAPHubBackBtn" style="margin-top: 10px;">Back</button>
+                             </div>
+                        </div>
+
+						<!-- AP Genre Quiz Select -->
+                        <div id="amqAPGenreQuizSelect" class="gmsModeContainer clickAble" style="flex: 1; position: relative;">
+                             <img class="gmsModeImage" src="https://animemusicquiz.com/cdn/v1/ui/game-categories/250px/jam.webp">
+                             <div class="gmsModeDescription">
+                                 Select AP Genre Quiz Type
+								 <br> Currently WIP
+                             </div>
+                             <div class="gmsModeName">
+                                 Genre Quiz [WIP]
+                             </div>
+                             <div class="amqAPHubOverlay" style="overflow-y: auto; display: none; position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.9); flex-direction: column; justify-content: flex-start; align-items: center; gap: 10px; border-radius: 10px; z-index: 10;">
+                                 <button class="btn btn-primary amqAPGenreQuizBtn Quiz01" style="width: 80%; margin-top: 25px;">${gameOptions.quiz_types[0] || "N/A"} [${highScore[1] || 0} / ${songList[1]?.length || 0}]</button>
+                                 <button class="btn btn-primary amqAPGenreQuizBtn Quiz02" style="width: 80%;">${gameOptions.quiz_types[1] || "N/A"} [${highScore[2] || 0} / ${songList[2]?.length || 0}]</button>
+                                 <button class="btn btn-primary amqAPGenreQuizBtn Quiz03" style="width: 80%;">${gameOptions.quiz_types[2] || "N/A"} [${highScore[3] || 0} / ${songList[3]?.length || 0}]</button>
+                                 <button class="btn btn-primary amqAPGenreQuizBtn Quiz04" style="width: 80%;">${gameOptions.quiz_types[3] || "N/A"} [${highScore[4] || 0} / ${songList[4]?.length || 0}]</button>
+                                 <button class="btn btn-primary amqAPGenreQuizBtn Quiz05" style="width: 80%;">${gameOptions.quiz_types[4] || "N/A"} [${highScore[5] || 0} / ${songList[5]?.length || 0}]</button>
+                                 <button class="btn btn-primary amqAPGenreQuizBtn Quiz06" style="width: 80%;">${gameOptions.quiz_types[5] || "N/A"} [${highScore[6] || 0} / ${songList[6]?.length || 0}]</button>
+                                 <button class="btn btn-primary amqAPGenreQuizBtn Quiz07" style="width: 80%;">${gameOptions.quiz_types[6] || "N/A"} [${highScore[7] || 0} / ${songList[7]?.length || 0}]</button>
+                                 <button class="btn btn-primary amqAPGenreQuizBtn Quiz08" style="width: 80%;">${gameOptions.quiz_types[7] || "N/A"} [${highScore[8] || 0} / ${songList[8]?.length || 0}]</button>
+                                 <button class="btn btn-primary amqAPGenreQuizBtn Quiz09" style="width: 80%;">${gameOptions.quiz_types[8] || "N/A"} [${highScore[9] || 0} / ${songList[9]?.length || 0}]</button>
+                                 <button class="btn btn-primary amqAPGenreQuizBtn Quiz10" style="width: 80%;">${gameOptions.quiz_types[9] || "N/A"} [${highScore[10] || 0} / ${songList[10]?.length || 0}]</button>
+								 <button class="btn btn-primary amqAPGenreQuizBtn Quiz11" style="width: 80%;">${gameOptions.quiz_types[10] || "N/A"} [${highScore[11] || 0} / ${songList[11]?.length || 0}]</button>
+								 <button class="btn btn-primary amqAPGenreQuizBtn Quiz12" style="width: 80%;">${gameOptions.quiz_types[11] || "N/A"} [${highScore[12] || 0} / ${songList[12]?.length || 0}]</button>
+								 <button class="btn btn-primary amqAPGenreQuizBtn Quiz13" style="width: 80%;">${gameOptions.quiz_types[12] || "N/A"} [${highScore[13] || 0} / ${songList[13]?.length || 0}]</button>
+								 <button class="btn btn-primary amqAPGenreQuizBtn Quiz14" style="width: 80%;">${gameOptions.quiz_types[13] || "N/A"} [${highScore[14] || 0} / ${songList[14]?.length || 0}]</button>
+								 <button class="btn btn-primary amqAPGenreQuizBtn Quiz15" style="width: 80%;">${gameOptions.quiz_types[14] || "N/A"} [${highScore[15] || 0} / ${songList[15]?.length || 0}]</button>
+								 <button class="btn btn-primary amqAPGenreQuizBtn Quiz11" style="width: 80%;">${gameOptions.quiz_types[15] || "N/A"} [${highScore[16] || 0} / ${songList[16]?.length || 0}]</button>
+								 <button class="btn btn-primary amqAPGenreQuizBtn Quiz12" style="width: 80%;">${gameOptions.quiz_types[16] || "N/A"} [${highScore[17] || 0} / ${songList[17]?.length || 0}]</button>
+								 <button class="btn btn-primary amqAPGenreQuizBtn Quiz13" style="width: 80%;">${gameOptions.quiz_types[17] || "N/A"} [${highScore[18] || 0} / ${songList[18]?.length || 0}]</button>
+								 <button class="btn btn-primary amqAPGenreQuizBtn Quiz14" style="width: 80%;">${gameOptions.quiz_types[18] || "N/A"} [${highScore[19] || 0} / ${songList[19]?.length || 0}]</button>
+								 <button class="btn btn-primary amqAPGenreQuizBtn Quiz15" style="width: 80%;">${gameOptions.quiz_types[19] || "N/A"} [${highScore[20] || 0} / ${songList[20]?.length || 0}]</button>
                                  <button class="btn btn-sm btn-danger amqAPHubBackBtn" style="margin-top: 10px;">Back</button>
                              </div>
                         </div>
@@ -1604,10 +1987,10 @@ function createHubModalHTML() {
                         <div id="amqAPHubFinalQuiz" class="gmsModeContainer clickAble" style="flex: 1;" data-dismiss="modal">
                              <img class="gmsModeImage" src="https://cdn.animemusicquiz.com/v1/ui/game-categories/250px/nexus.webp">
                              <div class="gmsModeDescription">
-                                 Load Final Quiz, unlocked after clearing every quiz type
+                                <br><br><br><br><br>Required Quiz Clears to unlock: ${Math.ceil(gameOptions.quiz_types.length * gameOptions.final_quiz_unlock / 100)}
                              </div>
                              <div id="amqAPHubFinalQuizName" class="gmsModeName">
-                                 Final Quiz (${finalQuizEnabled}) [${highScore[0] || 0} / ${songList[0]?.length || 0}]
+                                 Final Quiz
                              </div>
                         </div>
                     </div>
@@ -1631,18 +2014,18 @@ function createUI() {
         return;
     }
 
-    // Add AP button (Hub entry)
-    $("#lobbyPage .topMenuBar").append(`<div id="amqAPToggle" class="clickAble topMenuButton topMenuMediumButton"><h3>AP AMQ</h3></div>`);
+    // Add AP button
+    $("#lobbyPage .topMenuBar").append(`<div id="amqAPToggle" class="clickAble topMenuButton topMenuMediumButton"><h3>AMQ AP</h3></div>`);
     $("#amqAPToggle").click(() => {
         console.log("[AP] AP button clicked");
 
         // Only allow host to open AMQ AP hub
         if (typeof lobby !== 'undefined' && lobby.inLobby && !lobby.isHost) {
-            sendSystemMessage("⚠️ Only the room host can enable or configure AP.");
+            sendSystemMessage("⚠️ Only the room host can enable or configure AMQArchipelago.");
             return;
         }
 
-        console.log("[AP] Opening Hub (user is host or not in lobby)");
+        console.log("[AP] Opening AP Hub");
         updateQuizButtons();
 		$("#amqAPHubModal").modal("show");
     });
@@ -1666,22 +2049,20 @@ function createUI() {
 function attachHubHandlers() {
 	// Final Quiz Select - Load Final Quiz
 	$("#amqAPHubFinalQuiz").click(() => {
-		console.log("[AP Hub] Final Quiz selected");
+		console.log("[AP] Final Quiz selected");
 
-		// Only host can enable AMQ AP
 		if (typeof lobby !== 'undefined' && lobby.inLobby && !lobby.isHost) {
-			sendSystemMessage("⚠️ Only the room host can enable or configure AMQ AP.");
+			sendSystemMessage("⚠️ Only the room host can enable or configure AMQ Archipelago.");
 			$("#amqAPHubModal").modal("hide");
 			return;
 		}
-
+		
+		// Check for Final Quiz Unlocked state
         if (finalQuizEnabled === "Locked") {
-            sendSystemMessage("⚠️ Final quiz locked, clear all other quizzes to unlock");
 			messageDisplayer.displayMessage(
-                                "Final Quiz Locked",
-								"Clear all other quizzes to unlock"
-                            );
-            $("#amqAPHubModal").modal("hide");
+				"Final Quiz Locked",
+				`Required Quiz Clears: ${clearItems.length} / ${Math.ceil(gameOptions.quiz_types.length * gameOptions.final_quiz_unlock / 100)}`
+			);
             return;
         }
 
@@ -1701,17 +2082,49 @@ function attachHubHandlers() {
 		$(this).find(".amqAPHubOverlay").css("display", "flex");
 	});
 
+	// Genre Quiz Select - Show Overlay
+	/*
+	$("#amqAPGenreQuizSelect").click(function (e) {
+		//Ignore clicks inside overlay
+		if ($(e.target).closest('.amqAPHubOverlay').length) return;
+
+		$(".amqAPHubOverlay").hide();
+		$(this).find(".amqAPHubOverlay").css("display", "flex");
+	});
+	*/
+
 	// Back Buttons in Overlay
 	$(document).on('click', '.amqAPHubBackBtn', function (e) {
 		e.stopPropagation();
 		$(".amqAPHubOverlay").hide();
 	});
 
-	//Quiz Button Select - Load Quiz
+	// Genre Quiz Button Select - Load Quiz
+	/*
+	$(document).on('click', '.amqAPGenreQuizBtn', function (e) {
+		e.stopPropagation();
+
+		if (typeof lobby !== 'undefined' && lobby.inLobby && !lobby.isHost) {
+			sendSystemMessage("⚠️ Only the room host can enable or configure AMQ Archipelago.");
+			$("#amqAPHubModal").modal("hide");
+			return;
+		}
+
+		$("#amqAPHubModal").modal("hide");
+
+		console.log("[AP] Genre Quiz Select Button Pressed");
+
+		amqAPEnabled = true;
+		currentIndex = Number(e.target.className.slice(-2));
+		updateToggleButton();
+		generateCommand();
+	});
+	*/
+	
+	// Quiz Button Select - Load Quiz
 	$(document).on('click', '.amqAPHubQuizBtn', function (e) {
 		e.stopPropagation();
 
-		// Only host can enable AMQ AP
 		if (typeof lobby !== 'undefined' && lobby.inLobby && !lobby.isHost) {
 			sendSystemMessage("⚠️ Only the room host can enable or configure AMQ AP.");
 			$("#amqAPHubModal").modal("hide");
@@ -1719,11 +2132,11 @@ function attachHubHandlers() {
 		}
 
 		$("#amqAPHubModal").modal("hide");
-
-		console.log("[AP] Quiz Select Button Pressed");
+		
+		currentIndex = Number(e.target.className.slice(-2));
+		console.log(`[AP] Quiz ${currentIndex} Select button pressed`);
 
 		amqAPEnabled = true;
-		currentIndex = Number(e.target.className.slice(-2));
 		updateToggleButton();
 		generateCommand();
 	});
@@ -1734,25 +2147,25 @@ function attachHubHandlers() {
 
 		// Only host can disable AMQ AP
 	    if (typeof lobby !== 'undefined' && lobby.inLobby && !lobby.isHost) {
-			sendSystemMessage("⚠️ Only the room host can enable or configure AMQ AP.");
+			sendSystemMessage("⚠️ Only the room host can enable or configure AMQ Archipelago.");
 			$("#amqPlusHubModal").modal("hide");
 			return;
 		}
 
 		amqAPEnabled = false;
 		updateToggleButton();
-		sendSystemMessage("AMQ AP mode disabled");
+		sendSystemMessage("AMQ Archipelago mode disabled");
 		$("#amqAPHubModal").modal("hide");
 	});
 }
 
 function updateToggleButton() {
-    console.log("[AP] Updating toggle button, enabled:", amqAPEnabled);
+    console.log("[AP] Updating toggle button, enabled: ", amqAPEnabled);
 
     // Disable AP if in restricted modes
     if (shouldDisableScript()) {
         amqAPEnabled = false;
-        console.log("[AP] AP disabled due to restricted mode (Jam/Ranked/Themed)");
+        console.log("[AP] AMQ Archipelago disabled due to restricted mode (Jam/Ranked/Themed)");
     }
 
     if (amqAPEnabled) {
@@ -1760,30 +2173,34 @@ function updateToggleButton() {
             "background-color": "rgba(46, 125, 50, 1)",
             "border": "1px solid rgba(46, 125, 50, 1)"
         });
-        console.log("[AP] Toggle button color set to subtle green");
     } else {
         $("#amqAPToggle").css({
             "background-color": "",
             "border": ""
         });
-        console.log("[AP] Toggle button color reset");
     }
 }
 
 function updateQuizButtons() {
-	console.log("[AP] Updating quiz buttons");
+	console.log("[AP] Updating quiz buttons...");
 
-    //Final Quiz Unlock
-    if (finalQuizEnabled === "Locked" && clearItems?.length >= (Math.ceil(gameOptions.quiz_types.length / gameOptions.quiz_goal))) {
+    // Final Quiz Unlock
+	console.log(
+		"Final Quiz Enabled: ", finalQuizEnabled,
+		"Clear Items: ", clearItems,
+		"Required Clear #: ", Math.ceil(gameOptions.quiz_types.length * gameOptions.final_quiz_unlock / 100)
+		);
+    if (finalQuizEnabled === "Locked" && clearItems.length >= Math.ceil(gameOptions.quiz_types.length * gameOptions.final_quiz_unlock / 100)) {
         finalQuizEnabled = "Unlocked";
+		console.log("[AP] Requirements for unlocking Final Quiz have been fulfilled");
         messageDisplayer.displayMessage("Final Quiz Unlocked");
         sendSystemMessage("Final Quiz Unlocked!!");
     }
 
-    const button = document.querySelectorAll('.amqAPHubQuizBtn');
+    let button = document.querySelectorAll('.amqAPHubQuizBtn');
     button.forEach (function(button, index) {
 
-		//Check for Progressive Quizzes
+		// Disable locked quiz buttons if progressive quiz option enabled
 		if (gameOptions.progressive_quizzes) {
 			button.disabled = true;
 			let quizUnlockId = OFFSET.ITEMS.QUIZ + index + 1
@@ -1792,14 +2209,54 @@ function updateQuizButtons() {
 			}
 		}
 
-		//Check for Quiz Clear items
-		if (gameOptions.final_quiz_unlock > 0 && receivedItems.includes(OFFSET.ITEMS.VICTORY + index + 1)) {
+		// Check for Quiz Clear items
+		if (gameOptions.final_quiz_unlock > 0 && clearItems.includes(index + 1)) {
 			button.textContent = `✅ ${gameOptions.quiz_types[index] || "N/A"} [${highScore[index + 1] || 0} / ${songList[index + 1]?.length || 0}]`
 		} else {
 			button.textContent = `${gameOptions.quiz_types[index] || "N/A"} [${highScore[index + 1] || 0} / ${songList[index + 1]?.length || 0}]`
 		}
+		
+		// Hide any unused quiz buttons
+        if (button.textContent === "N/A [0 / 0]") {
+			button.style.display = "none";
+		} else {
+			button.style.display = "block";
+		}
     });
-    document.getElementById('amqAPHubFinalQuizName').textContent = `Final Quiz (${finalQuizEnabled}) [${highScore[0] || 0} / ${songList[0]?.length || 0}]`
+	 /*
+	button = document.querySelectorAll('.amqAPGenreQuizBtn');
+    button.forEach (function(button, index) {
+
+		// Disable locked quiz buttons if progressive quiz option enabled
+		if (gameOptions.progressive_quizzes) {
+			button.disabled = true;
+			let quizUnlockId = OFFSET.ITEMS.QUIZ + index + 1;
+			if (receivedItems.includes(quizUnlockId)) {
+				button.disabled = false;
+			}
+		}
+
+		// Check for Quiz Clear items
+		if (gameOptions.final_quiz_unlock > 0 && clearItems.includes(index + 51)) {
+			button.textContent = `✅ ${gameOptions.quiz_types[index] || "N/A"} [${highScore[index + 1] || 0} / ${songList[index + 1]?.length || 0}]`;
+		} else {
+			button.textContent = `${gameOptions.quiz_types[index] || "N/A"} [${highScore[index + 1] || 0} / ${songList[index + 1]?.length || 0}]`;
+		}
+		
+		// Hide any unused quiz buttons
+		if (button.textContent === "N/A [0 / 0]") {
+			button.style.display = "none";
+		} else {
+			button.style.display = "block";
+		}
+    });
+	*/
+	
+	//Update Final Quiz Title
+    document.getElementById('amqAPHubFinalQuizName').innerText =
+		`Final Quiz
+		(${finalQuizEnabled})
+		[${highScore[0] || 0} / ${songList[0]?.length || 0}]`
 }
 
 function applyStyles() {
@@ -1810,7 +2267,7 @@ function applyStyles() {
     let text = `
         #amqAPToggle {
             position: absolute;
-            right: calc(50% + 160px);
+            right: calc(50% + 200px);
             width: 100px;
         }
     `;

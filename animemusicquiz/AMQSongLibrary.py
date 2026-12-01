@@ -1,29 +1,164 @@
 import json, unicodedata, re, requests
-from typing import Dict, List, NamedTuple
-from .models import Anime, SongLink, Song, SongCategory, Language, AnimeExtendedInfo, Type
+from typing import Dict, NamedTuple
+from .models import Anime, SongLink, Song, SongCategory, Language, Type, Artist, Group, NameList, JAPANESE
 from collections import Counter
 
 class SongData(NamedTuple):
-    id: int
+    song_id: int
     artist_id: int
     composer_id: int
     anime_name: str
     year: int
     song_type: str
-    category: str
+    song_category: str
+    anime_category: str
     quiz: str
-
+    
+song_results = []
+    
 def decode_master_list(master_list):
     for master_anime in master_list['animeMap'].values():
         anime = Anime(master_anime)
-        anime_ext = AnimeExtendedInfo(master_anime)
         for master_song_links in master_anime['songLinks'].values():
             for master_song_link in master_song_links:
                 song_link = SongLink(master_song_link)
                 song_link.song = Song.from_master_list(master_list, master_song_link['songId'])
                 song_link.anime = anime
-                song_link.anime.extended_info = anime_ext
                 yield song_link
+
+def generate_restricted_songlist (year_min, year_max, song_types, song_categories, anime_categories, rb, dub):
+    OPTION_LIST: Dict [str, int] = {}
+    option_song_count = []
+    
+    r = requests.get("https://animemusicquiz.com/libraryMasterList")
+    if not r.ok:
+        print(f"Failed to request master list from AMQ: {r.status_code}")
+
+    master_list = r.json()
+    song_links = [song_link for song_link in decode_master_list(master_list)]
+    
+    for song_link in reversed(song_links):
+        ## Check for yaml restrictions
+        if not song_link.uploaded:
+            continue
+        if not (year_min <= song_link.anime.year and song_link.anime.year <= year_max):
+            continue
+        if not rb and song_link.rebroadcast != rb:
+            continue
+        if not dub and song_link.dub != dub:
+            continue
+        if song_link.song.category.name() not in song_categories:
+            continue
+        if song_link.type.name() not in song_types:
+            continue
+        if song_link.anime.category.name not in anime_categories:
+            continue
+        
+        ## Artists:
+        for artist in song_link.song.artist.all_artists():
+            key = f"Artist: {artist.name}"
+            OPTION_LIST[key] = artist.id
+            option_song_count.append(key)
+            add_to_songlist(song_link, artist.id, key)
+        
+        ## Composers:
+        try:
+            for composer in song_link.song.composer.all_artists():
+                key = f"Composer: {composer.name}"
+                OPTION_LIST[key] = composer.id
+                option_song_count.append(key)
+                add_to_songlist(song_link, composer.id, key)
+        except AttributeError:
+            pass
+        
+        ## Year:
+        key = f"Random: {song_link.anime.year}"
+        year = song_link.anime.year
+        OPTION_LIST[key] = year
+        option_song_count.append(key)
+        add_to_songlist(song_link, year, key)
+        
+        ## Random Song Types:
+        song_type = song_link.type.name()
+        if song_type == "OP":
+            song_type_dict = {
+                "OP": 1,
+                "OP/ED": 4,
+                "OP/IN": 5,
+            }
+        if song_type == "ED":
+            song_type_dict = {
+                "ED": 2,
+                "OP/ED": 4,
+                "ED/IN": 6,
+            }
+        if song_type == "IN":
+            song_type_dict = {
+                "IN": 3,
+                "OP/IN": 5,
+                "ED/IN": 6,
+            }
+        for song_type_name, song_type_id in song_type_dict.items():
+            key = f"Random: {song_type_name}"
+            OPTION_LIST[key] = song_type_id
+            option_song_count.append(key)
+            add_to_songlist(song_link, song_type_id, key)
+        
+        ## Random Year + Song Types:
+        for song_type_name, song_type_id in song_type_dict.items():
+            key = f"Random: {year} {song_type_name}"
+            id = song_type_id * 10000 + year
+            OPTION_LIST[key] = id
+            option_song_count.append(key)
+            add_to_songlist(song_link, id, key)
+        
+        ## Full Random:
+        OPTION_LIST[f"Random"] = 6942067
+        option_song_count.append(f"Random")
+        add_to_songlist(song_link, 6942067, f"Random")
+
+    OPTION_COUNT: Dict [str, int] = {option_name: option_count for option_name, option_count in Counter(sorted(option_song_count)).items()}
+    SONG_LIST: Dict[str, SongData] = {
+        f"{song_name} ({quiz})": SongData(song_id, artist_id, composer_id, anime_name, year, song_type, song_category, anime_category, quiz)
+        for song_id, song_name, artist_id, composer_id, anime_name, year, song_type, song_category, anime_category, quiz in song_results
+    }
+    
+    return SONG_LIST, OPTION_LIST, OPTION_COUNT
+
+def add_to_songlist(song_link, id, key):
+    song_id = song_link.ann_song_id
+    song_name = re.sub('[<>]', "", unicodedata.normalize('NFKD', song_link.song.name).encode('ascii', 'ignore').decode('ascii'))
+    
+    ## Artist ID
+    if "Artist - " in key:
+        artist_id = id
+    else:
+        artist_id = song_link.song.artist.id
+    
+    ## Composer ID
+    if "Composer - " in key:
+        composer_id = id
+    else:
+        try:
+            composer_id = song_link.song.composer.id
+        except AttributeError:
+            composer_id = None
+    
+    ##Anime Name
+    anime_name = song_link.anime.names.name(JAPANESE)
+    normal_anime_name = re.sub('[<>]',"",unicodedata.normalize('NFKD', anime_name).encode('ascii', 'ignore').decode('ascii'))
+    
+    year = song_link.anime.year
+    song_category = song_link.song.category.name()
+    song_type = song_link.type.name()
+    anime_category = song_link.anime.category.name
+    
+    item = (song_id, f"{song_name}", artist_id, composer_id, f"{normal_anime_name}", year, song_type, song_category, anime_category, f"{key}")
+    song_results.append(item)
+
+
+##OPTION_LIST initial population for options.py
+OPTION_LIST: Dict [str, int] = {}
 
 r = requests.get("https://animemusicquiz.com/libraryMasterList")
 if not r.ok:
@@ -32,161 +167,63 @@ if not r.ok:
 master_list = r.json()
 song_links = [song_link for song_link in decode_master_list(master_list)]
 
-song_results = []
-failed_song_results = []
-
-def add_song_to_library (song_link, id, key):
-    song_id = song_link.ann_song_id
-    song_name = re.sub('[<>]', "", unicodedata.normalize('NFKD', song_link.song.name).encode('ascii', 'ignore').decode('ascii'))
-
-    ## Artist ID
-    artist_id = 0
-    if "Artist - " in key:
-        artist_id = id
-    else:
-        try:
-            if song_link.song.artist.song_artist_id:
-                artist_id = song_link.song.artist.song_artist_id
-        except AttributeError:
-            pass
-        try:
-            if song_link.song.artist.group_id:
-                artist_id = song_link.song.artist.group_id
-        except AttributeError:
-            pass
-        if artist_id == 0:
-            print(f"annSongId {id} failed both artist checks")
-            artist_id = 6942067
-
-    ## Composer ID
-    if "Composer - " in key:
-        composer_id = id
-    else:
-        try:
-            composer_id = song_link.song.composer.song_artist_id
-        except AttributeError:
-            try:
-                composer_id = song_link.song.composer.group_id
-            except AttributeError:
-                composer_id = 6942067
-
-    ## Anime Name
-    anime_name_list = song_link.anime.names
-    anime_name = ""
-    for name in anime_name_list.data:
-        if name.language == Language.JAPANESE:
-            anime_name = name.name
-        if anime_name == "" and name.language == Language.ENGLISH:
-            anime_name = name.name
-    normal_anime_name = re.sub('[<>]',"",unicodedata.normalize('NFKD', anime_name).encode('ascii', 'ignore').decode('ascii'))
-
-    year = song_link.anime.year
-    if song_link.song.category == SongCategory.UNKNOWN:
-        category = "Unknown"
-    elif song_link.song.category == SongCategory.INSTRUMENTAL:
-        category = "Instrumental"
-    elif song_link.song.category == SongCategory.CHANTING:
-        category = "Chanting"
-    elif song_link.song.category == SongCategory.CHARACTER:
-        category = "Character"
-    elif song_link.song.category == SongCategory.STANDARD:
-        category = "Standard"
-    else:
-        category = "N/A"
-
-    if song_link.type == Type.OPENING:
-        song_type = "OP"
-    elif song_link.type == Type.ENDING:
-        song_type = "ED"
-    elif song_link.type == Type.INSERT:
-        song_type = "IN"
-
-    item = (song_id,f"{song_name}", artist_id, composer_id, f"{normal_anime_name}", year, song_type, category, f"{key}")
-    song_results.append(item)
-    #option_song_count.append((artist_id,composer_id,year))
-
-
-##OPTION_LIST population
-artist_count = []
-composer_count = []
-option_results = []
-option_song_count = []
-
 for song_link in reversed(song_links):
+    ## Check for broken links
+    if not song_link.uploaded:
+        continue
+        
+    ## Artists:
+    for artist in song_link.song.artist.all_artists():
+        OPTION_LIST[f"Artist: {artist.name}"] = artist.id
 
-    ##artists:
+    ## Composers:
     try:
-        artists = song_link.song.artist.artists
-        for artist in artists:
-            id = artist.song_artist_id
-            name = artist.name
-            option = (f"Artist - {name}",id)
-            option_results.append(option)
-            option_song_count.append(f"Artist - {name}")
-            add_song_to_library(song_link, id, f"Artist - {name}")
+        for composer in song_link.song.composer.all_artists():
+            OPTION_LIST[f"Composer: {composer.name}"] = composer.id
     except AttributeError:
-        try:
-            id = song_link.song.artist.song_artist_id
-            name = song_link.song.artist.name
-            option = (f"Artist - {name}",id)
-            option_results.append(option)
-            option_song_count.append(f"Artist - {name}")
-            add_song_to_library(song_link, id, f"Artist - {name}")
-        except AttributeError:
-            pass
-
-    ##composers:
-    try:
-        composers = song_link.song.composer.artists
-        for composer in composers:
-            id = composer.song_artist_id
-            name = composer.name
-            option = (f"Composer - {name}",id)
-            option_results.append(option)
-            option_song_count.append(f"Composer - {name}")
-            add_song_to_library(song_link, id, f"Composer - {name}")
-    except AttributeError:
-        try:
-            id = song_link.song.composer.song_artist_id
-            name = song_link.song.composer.name
-            option = (f"Composer - {name}",id)
-            option_results.append(option)
-            option_song_count.append(f"Composer - {name}")
-            add_song_to_library(song_link, id, f"Composer - {name}")
-        except AttributeError:
-            pass
+        pass
+        
 
     ##year:
     year = song_link.anime.year
-    option = (f"Year - {year}", year)
-    option_results.append(option)
-    option_song_count.append(f"Year - {year}")
-    add_song_to_library(song_link, year, f"Year - {year}")
+    OPTION_LIST[f"Random: {year}"] = year
 
-
-OPTION_LIST: Dict [str, int] = {option_name: option_id for option_name, option_id in list(set(option_results))}
-OPTION_COUNT: Dict [str, int] = {option_name: option_count for option_name, option_count in Counter(sorted(option_song_count)).items()}
-
-#OPTION_COUNT: Dict [str, int] = {"Artist - Maaya Sakamoto": 87}
-#option_name : option_count for option_name, option_count in Counter((song for song in songData.artist_id) == option_id) in option_song_count
-
-
-SONG_LIST: Dict[str, SongData] = {f"{song_name} ({key})": SongData(id, artist, composer, anime_name, year, song_type, category, key) for id, song_name, artist, composer, anime_name, year, song_type, category, key in song_results}
-#for option_id in OPTION_LIST.values():
-#    a = Counter(
-#    OPTION_COUNT = {option_id: option_count for
+    ##random song types:
+    song_type = song_link.type.name()
+    if song_type == "OP":
+        song_type_dict = {
+            "OP": 1,
+            "OP/ED": 4,
+            "OP/IN": 5,
+        }
+    if song_type == "ED":
+        song_type_dict = {
+            "ED": 2,
+            "OP/ED": 4,
+            "ED/IN": 6,
+        }
+    if song_type == "IN":
+        song_type_dict = {
+            "IN": 3,
+            "OP/IN": 5,
+            "ED/IN": 6,
+        }
+    
+    ##random year + song types:
+    for song_type_name, song_type_id in song_type_dict.items():
+        id = song_type_id * 10000 + year
+        OPTION_LIST[f"Random: {year} {song_type_name}"] = id
+    
+OPTION_LIST.update({"Random": 6942067,
+                    "Random: OP": 1,
+                    "Random: ED": 2,
+                    "Random: IN": 3,
+                    "Random: OP/ED": 4,
+                    "Random: OP/IN": 5,
+                    "Random: ED/IN": 6,
+                    })
 
 with open("option_list.json", 'w', encoding="utf-8") as f:
     #json.dump(results, f, ensure_ascii=False)
     for k,v in OPTION_LIST.items():
         f.write(f"{k}: {v},\n")
-
-with open("option_count.json", 'w', encoding="utf-8") as f:
-    #json.dump(results, f, ensure_ascii=False)
-    for k,v in OPTION_COUNT.items():
-        f.write(f"{k}: {v},\n")
-
-#with open("song_list.txt", 'w', encoding="utf-8") as f:
-    #json.dump(results, f, ensure_ascii=False)
-    #for k,v in SONG_LIST.items():
-        #f.write(f"{SONG_LIST},\n")

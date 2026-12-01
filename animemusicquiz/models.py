@@ -158,7 +158,7 @@ class Group(Base):
 
     @property
     def id(self):
-        return self.song_group_id
+        return self.group_id
 
     @classmethod
     def from_master_list(cls, master_list, group_id):
@@ -224,6 +224,11 @@ class Name(Base):
     language: Language = None
 
 @dataclass(init=False)
+class AnimeCategory(Base):
+    name: str = None
+    number: str = None
+
+@dataclass(init=False)
 class AnimeExtendedInfo(Base):
     ann_id: int = None
     anilist_id: int = None
@@ -235,7 +240,7 @@ class AnimeExtendedInfo(Base):
 @dataclass(init=False)
 class Anime(Base):
     ann_id: int = None
-    category: str = None
+    category: AnimeCategory = field(default_factory=AnimeCategory)
     year: int = None
     season_number: int = None
     names: NameList = field(default_factory=NameList)

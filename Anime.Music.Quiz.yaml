@@ -63,17 +63,67 @@ Anime Music Quiz:
     full: 50
     minimal: 0
 
+  year_min:
+    # - Lower bound of years songs can be chosen from
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 1924
+    # Maximum value is 2026
+    1924: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-1924-2026: 0 # random value between 1924 and 2026
+
+  year_max:
+    # - Upper bound of years songs can be chosen from
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 1924
+    # Maximum value is 2026
+    2026: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-1924-2026: 0 # random value between 1924 and 2026
+
+  song_types:
+    # - Choose song types that can be added to the song pool.
+    # - Currently available options: "OP", "ED", "IN".
+    ['OP', 'ED', 'IN']
+
+  song_categories:
+    # - Choose song categories that can be added to the song pool.
+    # - Currently available options:
+    # - "Standard", "Chanting", "Instrumental", "Character", "Unknown".
+    ['Standard', 'Chanting', 'Instrumental', 'Character', 'Unknown']
+
+  anime_categories:
+    # - Choose anime categories that can be added to the song pool
+    # - Currently available options: "TV", "OVA", "ONA", "Special", "Movie"
+    ['TV', 'OVA', 'ONA', 'Special', 'Movie']
+
+  rebroadcasts:
+    # - Songs labeled as 'Rebroadcast' will be added to the song pool
+    'false': 50
+    'true': 0
+
+  dubs:
+    # - Songs labeled as 'Dub' will be added to the song pool
+    'false': 50
+    'true': 0
+
   quiz_number:
     # - How many quizzes to answer from.
     #
     # You can define additional values between the minimum and maximum values.
     # Minimum value is 1
-    # Maximum value is 10
+    # Maximum value is 20
     3: 50
     random: 0
     random-low: 0 # random value weighted towards lower values
     random-high: 0 # random value weighted towards higher values
-    random-range-1-10: 0 # random value between 1 and 10
+    random-range-1-20: 0 # random value between 1 and 20
 
   progressive_quizzes:
     # - Quizzes must be found before they can be selected to play.
@@ -86,32 +136,37 @@ Anime Music Quiz:
     'false': 50
     'true': 0
 
-  song_sanity_count:
-    # - Unique song corrects are checks.
+  starting_song_count:
+    # - How many songs you start with across all generated quizzes.
+    # - Only used with ProgressiveSongs
     #
     # You can define additional values between the minimum and maximum values.
-    # Minimum value is 0
-    # Maximum value is 1000
-    100: 50
+    # Minimum value is 1
+    # Maximum value is 10
+    1: 50
     random: 0
     random-low: 0 # random value weighted towards lower values
     random-high: 0 # random value weighted towards higher values
-    random-range-0-1000: 0 # random value between 0 and 1000
+    random-range-1-10: 0 # random value between 1 and 10
 
   random_quiz_types:
     # - Choose quiz categories that can be randomized
-    # - Currently available options: "Artist", "Composer", "Year"
-    ['Artist', 'Composer', 'Year']
+    # - Currently available options: "Artist", "Composer", "Random"
+    ['Artist', 'Composer', 'Random']
 
   include_quiz_types:
     # These quizzes will be guaranteed to show up as part of your required goal.
-    # - 3 Categories currently: Artist, Composer, Year
-    # - Format as "Artist - Maaya Sakamoto"
+    # - 3 Categories currently: Artist, Composer, Random.
+    # - Format as "Artist: Maaya Sakamoto"
+    # - Full Random or with modifiers below:
+    # - Song Types: OP, ED, IN, OP/ED, OP/IN, ED/IN
+    # - Random song type and/or year: format as "Random: ED", "Random: 1999", "Random: 1999 ED/IN"
     # - A full list of options can be found in the options.txt file or with a search on anisongdb.com
-    ['Artist - Maaya Sakamoto', 'Composer - Rasmus Faber', 'Year - 1999']
+    ['Artist: Maaya Sakamoto', 'Composer: Rasmus Faber', 'Random', 'Random: 1999', 'Random: EDs', 'Random: 1999 EDs']
 
   quiz_song_min:
     # - How many songs are required in each quiz's song pool to be randomly rolled.
+    # - Refer to 'option_count.txt' for a full list of options and their song counts.
     #
     # You can define additional values between the minimum and maximum values.
     # Minimum value is 1
@@ -127,16 +182,17 @@ Anime Music Quiz:
     # - Does not affect quiz randomization.
     #
     # You can define additional values between the minimum and maximum values.
-    # Minimum value is 2
+    # Minimum value is 1
     # Maximum value is 250
     20: 50
     random: 0
     random-low: 0 # random value weighted towards lower values
     random-high: 0 # random value weighted towards higher values
-    random-range-2-250: 0 # random value between 2 and 250
+    random-range-1-250: 0 # random value between 1 and 250
 
   quiz_goal:
-    # - What percentage correct needed per quiz to clear.
+    # - What percentage correct needed to clear a quiz
+    # - Will do nothing if FinalQuizUnlock is set to 0.
     #
     # You can define additional values between the minimum and maximum values.
     # Minimum value is 50
@@ -176,6 +232,7 @@ Anime Music Quiz:
 
   final_quiz_goal:
     # - What percentage correct needed in Final Quiz to goal.
+    # - [BUG] Duplicate songs are not accounted for, beware of setting this too close to 100
     #
     # You can define additional values between the minimum and maximum values.
     # Minimum value is 50
@@ -185,6 +242,19 @@ Anime Music Quiz:
     random-low: 0 # random value weighted towards lower values
     random-high: 0 # random value weighted towards higher values
     random-range-50-100: 0 # random value between 50 and 100
+
+  song_sanity_count:
+    # - Unique song corrects are checks.
+    # - Does not include
+    #
+    # You can define additional values between the minimum and maximum values.
+    # Minimum value is 0
+    # Maximum value is 1000
+    100: 50
+    random: 0
+    random-low: 0 # random value weighted towards lower values
+    random-high: 0 # random value weighted towards higher values
+    random-range-0-1000: 0 # random value between 0 and 1000
 
   guess_time:
     # - Guess Time per song.
@@ -198,19 +268,6 @@ Anime Music Quiz:
     random-low: 0 # random value weighted towards lower values
     random-high: 0 # random value weighted towards higher values
     random-range-1-60: 0 # random value between 1 and 60
-
-  starting_song_count:
-    # - How many songs you start with across all generated quizzes.
-    # - Only used with ProgressiveSongs
-    #
-    # You can define additional values between the minimum and maximum values.
-    # Minimum value is 1
-    # Maximum value is 10
-    1: 50
-    random: 0
-    random-low: 0 # random value weighted towards lower values
-    random-high: 0 # random value weighted towards higher values
-    random-range-1-10: 0 # random value between 1 and 10
 
   traps_percentage:
     # - Traps Percentage
