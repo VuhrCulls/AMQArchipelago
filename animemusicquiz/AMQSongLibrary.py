@@ -130,13 +130,13 @@ def add_to_songlist(song_link, id, key):
     song_name = re.sub('[<>]', "", unicodedata.normalize('NFKD', song_link.song.name).encode('ascii', 'ignore').decode('ascii'))
     
     ## Artist ID
-    if "Artist - " in key:
+    if "Artist: " in key:
         artist_id = id
     else:
         artist_id = song_link.song.artist.id
     
     ## Composer ID
-    if "Composer - " in key:
+    if "Composer: " in key:
         composer_id = id
     else:
         try:
