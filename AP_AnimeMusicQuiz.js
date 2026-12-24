@@ -17,37 +17,12 @@
 
 ##ARCHIPELAGO SIDE (python)##
 [WIP]: finally some option groups
-
-[DONE] instead of generating the entire song list, generate based on options
-[DONE] wyatt and flato traps
-
-[DONE] new options restricting appearing songs across all quizzes:
-	- year range [1990 - 1999]
-	- anime categories [TV (fkn Season as well for some reason), OVA, ONA, TV Special, special, Movie]
-	- song types [OP, ED, IN]
-	- song categories [Unknown, Instrumental, Chanting, Character, Standard]
-[WIP] new quiz types [NO] - can all have above modifiers
-	- DONE
-		- full random
-		- random song type
-		- random year
-		- random year + song type
-	- [WIP]
-		- random genre
-		- random tag
-
-[DONE] new useful item: trap amnesty
-[DONE] variable regions instead of everything in menu_region -> does this even matter or is it just bc clean code
-
+[WIP] new quiz types
+    - random genre
+    - random tag
 
 ##AMQ SIDE (javascript)##
-[DONE] clear all pending traps of one type when played
-[DONE] new max quiz count is 20
-[DONE] wyatt, flato, lightning, paperyoshi10 traps
-[DONE] hide unused buttons to match quiz numbers
-[DONE] high scores are populated from sent items server-side
 	-> find a way to store unique songIDs on sending that check type
-[DONE] new useful item: trap amnesty
 
 find a way to populate finished checks every time you connect
   -> unique songid corrects don't come back on game hard reset / system change
@@ -332,6 +307,8 @@ function connectAP(e) {
         save();
     });
 
+    //TODO: change this to DataPackageManager because !collect sucks
+    //--> can just send highScore array and correctList array via set and run a setnotify at the start to keep them updated
     window.client.socket.on("roomUpdate", (packet) => {
         console.log("Room update: ", packet);
 		
@@ -503,12 +480,13 @@ const gameOptions = {
     progressive_songs: false,
     quiz_goal: 70, // For quiz clear updates
     final_quiz_unlock: 0, // For final quiz unlock update
-    guess_time: 20, // 
+    guess_time: 20,
 };
 
 // FIXME: form fields should be stored in a APGame object or something but too much refacto for one commit. quick compat fix and will do at later time
 const {hostname, port, slot: name, password} = document.getElementById("apConnectionForm");
 
+// TODO: probably put setreply here?
 function save() {
     console.log("Saving...");
     localStorage.setItem("receivedItems", JSON.stringify(receivedItems));
@@ -529,6 +507,7 @@ function save() {
     localStorage.setItem("password", password.value);
 }
 
+// TODO: will only need to load receivedItems and queuedTraps so that traps aren't always received for the first time
 function load() {
     console.log("Loading...");
     receivedItems = JSON.parse(localStorage.getItem("receivedItems")) || [];
@@ -582,7 +561,7 @@ function load() {
         "";
 }
 
-// TODO: once unique song ids can be stored in ap client, always call upon successful ap connection
+// TODO: will only need to reset receivedItems and queuedTraps because of load() changes
 function resetAP(e) {
     if (!confirm("This will reset your AMQ local save data. You will lose your unique song IDs list for song sanity checks and any previously-received traps will be re-sent. Continue?")) {
         e.preventDefault();
@@ -684,7 +663,7 @@ const OFFSET = {
 		isQuizUnlock: id => Math.floor(id / 100) * 100 === OFFSET.ITEMS.QUIZ,
         isFiller: id => Math.floor(id / 10000000) * 10000000 === OFFSET.ITEMS.FILLERS,
         isTrap: id => Math.floor(id / 10000000) * 10000000 === OFFSET.ITEMS.TRAPS,
-        isVictory: id => Math.floor(id / 10000000) * 10000000 === OFFSET.ITEMS.VICTORY,
+        isVictory: id => Math.floor(id / 10000000) * 10000000 === OFFSET.ITEMS.VICTORY, //needed once multiple wincons are added
     },
 	LOCATIONS: { //multiplied by currentIndex
 		SONG: 10000000,
@@ -750,7 +729,6 @@ function receiveItem(item, firstTime) {
 						"Fake Tour Ping Received",
 						"Check Tour Server Discord"
 					);
-					queuedTraps.pop();
                     break;
 				case OFFSET.ITEMS.TRAPS + 11 :
 					console.log("[AP] Receiving Lightning's Trap - Sora Amamiya Solos + TrySail + TRINITYAiLE", itemId);
@@ -761,7 +739,7 @@ function receiveItem(item, firstTime) {
             }
         } else if (itemId === OFFSET.ITEMS.VICTORY) {
 				console.log("[AP] Receiving Victory Item:", itemId);
-				sendCheckIdToAp(90000000);
+				sendCheckIdToAp(itemId);
 				messageDisplayer.displayMessage(
 					`${name.value} goaled!`,
 					"Thanks for hosting"
@@ -1072,10 +1050,13 @@ function generateCommand() {
     quizBlock.guessTime.guessTime = gameOptions.guess_time;
 
     // Apply first trap of queuedTraps to songList
+    let songListIndex = [];
+    let trapBlocked = false;
     if (queuedTraps[0]) {
+        shuffle(queuedTraps);
         console.log(`[AP] Applying Trap ${queuedTraps[0]}`);
         let trapList = [];
-		let songListIndex = [];
+        let trapBlock = {};
 		//TODO: make an algorithmBlock template, and edit it in the trap cases so it only appears once
         let algorithmBlock = {};
 		for (let i = 0; i < 10; i++) {
@@ -1085,8 +1066,6 @@ function generateCommand() {
             case OFFSET.ITEMS.TRAPS + 1 : // generic double speed
 				sendGlobalChatMessage("⚠️ Double Speed Trap applied");
 				for (let index of songListIndex) {
-                    console.log(songListNew[index]);
-                    console.log(songListNew[index].annSongId);
                     let trapSong = {
                         connectUp: false,
                         locked: false,
@@ -1210,28 +1189,41 @@ function generateCommand() {
             case OFFSET.ITEMS.TRAPS + 7 : //alice trap random chanting
                 sendGlobalChatMessage("⚠️ Random Chanting Trap applied (by: Alice)");
                 // TODO: Disgustingly long Algorithm block
-				algorithmBlock = {"locked":false,"settings":{"tags":[],"type":{"tv":true,"ona":true,"ova":true,"movie":true,"special":true},"genre":[],"vintage":{"standardValue":{"years":[1924,2026],"seasons":[0,3]},"advancedValueList":[]},"songType":{"advancedValue":{"random":1,"endings":0,"inserts":0,"openings":0},"standardValue":{"endings":true,"inserts":true,"openings":true}},"modifiers":{"dubSongs":true,"duplicates":true,"rebroadcastSongs":true},"animeScore":{"advancedOn":false,"advancedValue":[true,true,true,true,true,true,true,true,true],"standardValue":[2,10]},"playerScore":{"advancedOn":false,"advancedValue":[true,true,true,true,true,true,true,true,true,true],"standardValue":[1,10]},"numberOfSongs":1,"songSelection":{"advancedValue":{"random":1,"watched":0,"unwatched":0},"standardValue":1},"songPopularity":{"advancedOn":false,"advancedValue":[0,100],"standardValue":{"liked":true,"mixed":true,"disliked":true}},"animePopularity":{"advancedOn":false,"advancedValue":[1,9999],"standardValue":5},"songDifficulity":{"advancedOn":false,"advancedValue":[0,100],"standardValue":{"easy":true,"hard":true,"expert":true,"medium":true,"beginner":true}},"endingCategories":{"chanting":true,"standard":false,"character":false,"instrumental":false},"insertCategories":{"chanting":true,"standard":false,"character":false,"instrumental":false},"openingCategories":{"chanting":true,"standard":false,"character":false,"instrumental":false},"watchedDistribution":1},"connectUp":false};
-				for (let index of songListIndex) {
-					songListNew[index] = algorithmBlock;
-				}
+				algorithmBlock = {"locked":false,"settings":{"tags":[],"type":{"tv":true,"ona":true,"ova":true,"movie":true,"special":true},"genre":[],"vintage":{"standardValue":{"years":[1924,2026],"seasons":[0,3]},"advancedValueList":[]},"songType":{"advancedValue":{"random":10,"endings":0,"inserts":0,"openings":0},"standardValue":{"endings":true,"inserts":true,"openings":true}},"modifiers":{"dubSongs":true,"duplicates":true,"rebroadcastSongs":true},"animeScore":{"advancedOn":false,"advancedValue":[true,true,true,true,true,true,true,true,true],"standardValue":[2,10]},"playerScore":{"advancedOn":false,"advancedValue":[true,true,true,true,true,true,true,true,true,true],"standardValue":[1,10]},"numberOfSongs":10,"songSelection":{"advancedValue":{"random":10,"watched":0,"unwatched":0},"standardValue":1},"songPopularity":{"advancedOn":false,"advancedValue":[0,100],"standardValue":{"liked":true,"mixed":true,"disliked":true}},"animePopularity":{"advancedOn":false,"advancedValue":[1,9999],"standardValue":5},"songDifficulity":{"advancedOn":false,"advancedValue":[0,100],"standardValue":{"easy":true,"hard":true,"expert":true,"medium":true,"beginner":true}},"endingCategories":{"chanting":true,"standard":false,"character":false,"instrumental":false},"insertCategories":{"chanting":true,"standard":false,"character":false,"instrumental":false},"openingCategories":{"chanting":true,"standard":false,"character":false,"instrumental":false},"watchedDistribution":1},"connectUp":false};
+				songListNew[songListIndex[0]] = algorithmBlock;
+                trapBlocked = true;
                 break;
 			case OFFSET.ITEMS.TRAPS + 8 : //wyatt trap random 0-10
                 sendGlobalChatMessage("⚠️ Random 0-10 Diff Trap applied (by: Wyatt)");
                 // TODO: Disgustingly long Algorithm block
-				algorithmBlock = {"locked":false,"settings":{"tags":[],"type":{"tv":true,"ona":true,"ova":true,"movie":true,"special":true},"genre":[],"vintage":{"standardValue":{"years":[1924,2026],"seasons":[0,3]},"advancedValueList":[]},"songType":{"advancedValue":{"random":1,"endings":0,"inserts":0,"openings":0},"standardValue":{"endings":true,"inserts":true,"openings":true}},"modifiers":{"dubSongs":true,"duplicates":true,"rebroadcastSongs":true},"animeScore":{"advancedOn":false,"advancedValue":[true,true,true,true,true,true,true,true,true],"standardValue":[2,10]},"playerScore":{"advancedOn":false,"advancedValue":[true,true,true,true,true,true,true,true,true,true],"standardValue":[1,10]},"numberOfSongs":1,"songSelection":{"advancedValue":{"random":1,"watched":0,"unwatched":0},"standardValue":1},"songPopularity":{"advancedOn":false,"advancedValue":[0,100],"standardValue":{"liked":true,"mixed":true,"disliked":true}},"animePopularity":{"advancedOn":false,"advancedValue":[1,9999],"standardValue":5},"songDifficulity":{"advancedOn":true,"advancedValue":[0,10],"standardValue":{"easy":true,"hard":true,"expert":true,"medium":true,"beginner":true}},"endingCategories":{"chanting":true,"standard":true,"character":true,"instrumental":true},"insertCategories":{"chanting":true,"standard":true,"character":true,"instrumental":true},"openingCategories":{"chanting":true,"standard":true,"character":true,"instrumental":true},"watchedDistribution":1},"connectUp":false};
-				for (let index of songListIndex) {
-					songListNew[index] = algorithmBlock;
-				}
+				algorithmBlock = {"locked":false,"settings":{"tags":[],"type":{"tv":true,"ona":true,"ova":true,"movie":true,"special":true},"genre":[],"vintage":{"standardValue":{"years":[1924,2026],"seasons":[0,3]},"advancedValueList":[]},"songType":{"advancedValue":{"random":10,"endings":0,"inserts":0,"openings":0},"standardValue":{"endings":true,"inserts":true,"openings":true}},"modifiers":{"dubSongs":true,"duplicates":true,"rebroadcastSongs":true},"animeScore":{"advancedOn":false,"advancedValue":[true,true,true,true,true,true,true,true,true],"standardValue":[2,10]},"playerScore":{"advancedOn":false,"advancedValue":[true,true,true,true,true,true,true,true,true,true],"standardValue":[1,10]},"numberOfSongs":10,"songSelection":{"advancedValue":{"random":10,"watched":0,"unwatched":0},"standardValue":1},"songPopularity":{"advancedOn":false,"advancedValue":[0,100],"standardValue":{"liked":true,"mixed":true,"disliked":true}},"animePopularity":{"advancedOn":false,"advancedValue":[1,9999],"standardValue":5},"songDifficulity":{"advancedOn":true,"advancedValue":[0,10],"standardValue":{"easy":true,"hard":true,"expert":true,"medium":true,"beginner":true}},"endingCategories":{"chanting":true,"standard":true,"character":true,"instrumental":true},"insertCategories":{"chanting":true,"standard":true,"character":true,"instrumental":true},"openingCategories":{"chanting":true,"standard":true,"character":true,"instrumental":true},"watchedDistribution":1},"connectUp":false};
+				songListNew[songListIndex[0]] = algorithmBlock;
+                trapBlocked = true;
                 break;
 			case OFFSET.ITEMS.TRAPS + 9 : //flato trap random op 2020+
                 sendGlobalChatMessage("⚠️ Random OP 2020+ Trap applied (by: Flato)");
                 // TODO: Disgustingly long Algorithm block
-				algorithmBlock = {"locked":false,"settings":{"tags":[],"type":{"tv":true,"ona":true,"ova":true,"movie":true,"special":true},"genre":[],"vintage":{"standardValue":{"years":[2020,2026],"seasons":[0,3]},"advancedValueList":[]},"songType":{"advancedValue":{"random":0,"endings":0,"inserts":0,"openings":1},"standardValue":{"endings":false,"inserts":false,"openings":true}},"modifiers":{"dubSongs":true,"duplicates":true,"rebroadcastSongs":true},"animeScore":{"advancedOn":false,"advancedValue":[true,true,true,true,true,true,true,true,true],"standardValue":[2,10]},"playerScore":{"advancedOn":false,"advancedValue":[true,true,true,true,true,true,true,true,true,true],"standardValue":[1,10]},"numberOfSongs":1,"songSelection":{"advancedValue":{"random":1,"watched":0,"unwatched":0},"standardValue":1},"songPopularity":{"advancedOn":false,"advancedValue":[0,100],"standardValue":{"liked":true,"mixed":true,"disliked":true}},"animePopularity":{"advancedOn":false,"advancedValue":[1,9999],"standardValue":5},"songDifficulity":{"advancedOn":false,"advancedValue":[0,100],"standardValue":{"easy":true,"hard":true,"expert":true,"medium":true,"beginner":true}},"endingCategories":{"chanting":true,"standard":true,"character":true,"instrumental":true},"insertCategories":{"chanting":true,"standard":true,"character":true,"instrumental":true},"openingCategories":{"chanting":true,"standard":true,"character":true,"instrumental":true},"watchedDistribution":1},"connectUp":false};
-				for (let index of songListIndex) {
-					songListNew[index] = algorithmBlock;
-				}
+				algorithmBlock = {"locked":false,"settings":{"tags":[],"type":{"tv":true,"ona":true,"ova":true,"movie":true,"special":true},"genre":[],"vintage":{"standardValue":{"years":[2020,2026],"seasons":[0,3]},"advancedValueList":[]},"songType":{"advancedValue":{"random":0,"endings":0,"inserts":0,"openings":10},"standardValue":{"endings":false,"inserts":false,"openings":true}},"modifiers":{"dubSongs":true,"duplicates":true,"rebroadcastSongs":true},"animeScore":{"advancedOn":false,"advancedValue":[true,true,true,true,true,true,true,true,true],"standardValue":[2,10]},"playerScore":{"advancedOn":false,"advancedValue":[true,true,true,true,true,true,true,true,true,true],"standardValue":[1,10]},"numberOfSongs":10,"songSelection":{"advancedValue":{"random":10,"watched":0,"unwatched":0},"standardValue":1},"songPopularity":{"advancedOn":false,"advancedValue":[0,100],"standardValue":{"liked":true,"mixed":true,"disliked":true}},"animePopularity":{"advancedOn":false,"advancedValue":[1,9999],"standardValue":5},"songDifficulity":{"advancedOn":false,"advancedValue":[0,100],"standardValue":{"easy":true,"hard":true,"expert":true,"medium":true,"beginner":true}},"endingCategories":{"chanting":true,"standard":true,"character":true,"instrumental":true},"insertCategories":{"chanting":true,"standard":true,"character":true,"instrumental":true},"openingCategories":{"chanting":true,"standard":true,"character":true,"instrumental":true},"watchedDistribution":1},"connectUp":false};
+				songListNew[songListIndex[0]] = algorithmBlock;
+                trapBlocked = true;
                 break;
-			// case OFFSET.ITEMS.TRAPS + 10 : //vuhrculls trap fake tour ping, doesn't affect songList
+			case OFFSET.ITEMS.TRAPS + 10 : //vuhr trap 2 fake tour ping
+				trapBlock = {
+					"time": 30,
+					"delay": 0,
+					"avatar": {
+						"poseId": 6,
+						"colorId": 660,
+						"avatarId": 97,
+						"characterId": 10
+					},
+					"locked": true,
+					"message": `@Watched NGMC @Tour Addict @${name.value} VuhrCulls (@SakuraPianist) is hosting a NGMC Watched 0-40 with a twist™! Head over to #tour-information on the AMQTours server to sign up`,
+					"connectUp": true,
+					"videoDisplay": false
+				};
+				songListNew.splice(songListIndex[0], 0, trapBlock);
+				break;
 			case OFFSET.ITEMS.TRAPS + 11 : //lightning trap amamiya sora
 				sendGlobalChatMessage("⚠️ Sora Amamiya Solos + TrySail + TRINITYAiLE Trap applied (by: Lightning)");
 				trapList = [
@@ -1496,6 +1488,12 @@ function generateCommand() {
     for (let song of songListNew) {
         currentList.push(song.annSongId);
     }
+
+    if (trapBlocked) {
+        // Trap Block will play 10 songs, add 9 placeholders to align normal annsongids
+        curentList.splice(songListIndex[0]+1,0,0,0,0,0,0,0,0,0,0);
+    }
+
     pendingQuizData = data;
     isWaitingForQuizList = true;
     quizListAttempts = 0;
@@ -1672,6 +1670,7 @@ function setupListeners() {
 		
 		// Resolve trap amnesty in inventory
         if (trapAmnesty === true) {
+            shuffle(queuedTraps);
 			playedTrap = queuedTraps[0];
 			resolvedTraps = queuedTraps.filter(traps => traps != playedTrap);
 			queuedTraps = resolvedTraps;
@@ -1746,11 +1745,6 @@ function setupListeners() {
             // Check if message is a command
             const msgLower = message.message.toLowerCase();
             if (msgLower.startsWith('/ap')) {
-				const localCommands = ['reconnect'];
-				const commandParts = msgLower.split(' ');
-				const commandName = commandParts[1];
-				const isLocalCommand = localCommands.includes(commandName);
-
 				// Check if sender in lobby and is host
 				if (typeof lobby !== 'undefined' && lobby.inLobby) {
 					const senderPlayer = Object.values(quiz?.players || {}).find(p => p._name === payload.sender);
@@ -1776,10 +1770,6 @@ function setupListeners() {
         const msgLower = payload.message.toLowerCase();
 		// Check if message is a command
         if (msgLower.startsWith('/ap')) {
-            const localCommands = ['reconnect'];
-            const commandParts = msgLower.split(' ');
-            const commandName = commandParts[1];
-            const isLocalCommand = localCommands.includes(commandName);
 
             // Check if sender in lobby and is host
             if (typeof lobby !== 'undefined' && lobby.inLobby) {
@@ -1844,7 +1834,6 @@ function setupListeners() {
             if (correctCount.length > (highScore[currentIndex] ??= [])) {
                 console.log(`[AP] New High Score for Quiz ${currentIndex}: [${correctCount.length}/${songList[currentIndex].length}]`);
                 if (currentIndex == 0) {
-					console.log(`Final Quiz yay`);
                     try {
                         sendCheckIdToAp(correctCount.length + OFFSET.LOCATIONS.FINAL);
                         highScore[currentIndex] = correctCount.length;
@@ -1884,27 +1873,32 @@ function handleChatCommand(msg) {
 
 	const parts = msg.split(" ");
 
-	if (parts[1] === "reconnect") {
-		console.log("[AP] Reconnect command received");
-
-		// Disable script in restricted modes (Jam, Ranked, Themed)
-		if (shouldDisableScript()) {
+	if (shouldDisableScript()) {
 			sendSystemMessage("⚠️ AMQArchipelago is disabled in Jam, Ranked, and Themed modes.");
 			amqAPEnabled = false;
 			updateToggleButton();
 			return;
-		}
+	}
 
-		// Only host can toggle AMQ AP via command
-		if (typeof lobby !== 'undefined' && lobby.inLobby && !lobby.isHost) {
-			sendSystemMessage("⚠️ Only the room host can enable or configure AMQArchipelago.");
-			return;
-		}
+	// Only host can toggle AMQ AP via command
+	if (typeof lobby !== 'undefined' && lobby.inLobby && !lobby.isHost) {
+		sendSystemMessage("⚠️ Only the room host can enable or configure AMQArchipelago.");
+		return;
+	}
+
+	if (parts[1] === "reconnect") {
+		console.log("[AP] Reconnect command received");
+
+		// Disable script in restricted modes (Jam, Ranked, Themed)
+
 		amqAPEnabled = true;
 		updateToggleButton();
         selectedCustomQuizName = "AP Reconnect";
 		sendSystemMessage(`AMQArchipelago ${amqAPEnabled ? "enabled" : "disabled"}`);
     }
+	else {
+		window.client.messages.say(msg.slice(4));
+	}
 }
 
 function createHubModalHTML() {
@@ -1944,6 +1938,11 @@ function createHubModalHTML() {
 								 <button class="btn btn-primary amqAPHubQuizBtn Quiz13" style="width: 80%;">${gameOptions.quiz_types[12] || "N/A"} [${highScore[13] || 0} / ${songList[13]?.length || 0}]</button>
 								 <button class="btn btn-primary amqAPHubQuizBtn Quiz14" style="width: 80%;">${gameOptions.quiz_types[13] || "N/A"} [${highScore[14] || 0} / ${songList[14]?.length || 0}]</button>
 								 <button class="btn btn-primary amqAPHubQuizBtn Quiz15" style="width: 80%;">${gameOptions.quiz_types[14] || "N/A"} [${highScore[15] || 0} / ${songList[15]?.length || 0}]</button>
+								 <button class="btn btn-primary amqAPHubQuizBtn Quiz16" style="width: 80%;">${gameOptions.quiz_types[15] || "N/A"} [${highScore[16] || 0} / ${songList[16]?.length || 0}]</button>
+								 <button class="btn btn-primary amqAPHubQuizBtn Quiz17" style="width: 80%;">${gameOptions.quiz_types[16] || "N/A"} [${highScore[17] || 0} / ${songList[17]?.length || 0}]</button>
+								 <button class="btn btn-primary amqAPHubQuizBtn Quiz18" style="width: 80%;">${gameOptions.quiz_types[17] || "N/A"} [${highScore[18] || 0} / ${songList[18]?.length || 0}]</button>
+								 <button class="btn btn-primary amqAPHubQuizBtn Quiz19" style="width: 80%;">${gameOptions.quiz_types[18] || "N/A"} [${highScore[19] || 0} / ${songList[19]?.length || 0}]</button>
+								 <button class="btn btn-primary amqAPHubQuizBtn Quiz20" style="width: 80%;">${gameOptions.quiz_types[19] || "N/A"} [${highScore[20] || 0} / ${songList[20]?.length || 0}]</button>
                                  <button class="btn btn-sm btn-danger amqAPHubBackBtn" style="margin-top: 10px;">Back</button>
                              </div>
                         </div>
@@ -2156,6 +2155,10 @@ function attachHubHandlers() {
 		updateToggleButton();
 		sendSystemMessage("AMQ Archipelago mode disabled");
 		$("#amqAPHubModal").modal("hide");
+        window.client.socket.disconnect();
+        fields.disabled = false;
+        consoleInput.disabled = true;
+        document.getElementById("apHintFields").disabled = true;
 	});
 }
 
