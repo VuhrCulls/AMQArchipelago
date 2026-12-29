@@ -303,7 +303,7 @@ function connectAP(e) {
     // Set up event listeners
     window.client.socket.on("connected", async (packet) => {
         console.log("Connected to server: ", packet);
-        await appendFunctions(packet);
+        await appendFunctions();
         save();
     });
 
@@ -311,33 +311,6 @@ function connectAP(e) {
     //--> can just send highScore array and correctList array via set and run a setnotify at the start to keep them updated
     window.client.socket.on("roomUpdate", (packet) => {
         console.log("Room update: ", packet);
-		
-		// Update High Scores using checked_locations
-		if (packet?.checked_locations) {
-			console.log(`[AP] Updating Checked locations`);
-			for (let check of packet.checked_locations.sort()) {
-				//SongSanity
-
-				// High Scores per quiz
-				if (OFFSET.LOCATIONS.isHighScore(check)) {
-					let quizIndex = Math.floor((check - OFFSET.LOCATIONS.QUIZ) / 100000);
-					console.log(`[AP] Adjusting Quiz ${quizIndex} High Score: `, check);
-					highScore[quizIndex] = check - (quizIndex*100000) - OFFSET.LOCATIONS.QUIZ;
-					
-					// Grant Quiz Clear if necessary
-					if (highScore[quizIndex] >= Math.ceil(gameOptions.quiz_counts[quizIndex] * gameOptions.quiz_goal / 100) && !clearItems?.includes[quizIndex]) {
-						console.log(`[AP] Quiz ${quizIndex} cleared!`);
-						clearItems.push(quizIndex);
-					}
-				}
-
-				// Final Quiz High scores
-				if (OFFSET.LOCATIONS.isFinalQuizScore(check)) {
-					console.log(`[AP] Adjusting Final Quiz High Score: `, check);
-					highScore[0] = check - OFFSET.LOCATIONS.FINAL;
-				}
-			}
-		}
     });
 
     window.client.socket.on("receivedItems", async (packet) => {
@@ -486,15 +459,11 @@ const gameOptions = {
 // FIXME: form fields should be stored in a APGame object or something but too much refacto for one commit. quick compat fix and will do at later time
 const {hostname, port, slot: name, password} = document.getElementById("apConnectionForm");
 
-// TODO: probably put setreply here?
 function save() {
     console.log("Saving...");
     localStorage.setItem("receivedItems", JSON.stringify(receivedItems));
     localStorage.setItem("songList", JSON.stringify(songList));
-    localStorage.setItem("correctList", JSON.stringify(correctList));
     localStorage.setItem("queuedTraps", JSON.stringify(queuedTraps));
-    localStorage.setItem("host", hostname.value);
-    localStorage.setItem("port", port.value);
 
     //Reconnect values
     localStorage.setItem("correctCount", JSON.stringify(correctCount));
@@ -502,24 +471,22 @@ function save() {
     localStorage.setItem("currentIndex", currentIndex);
 
     //AP client values
+    localStorage.setItem("host", hostname.value);
+    localStorage.setItem("port", port.value);
     if (port.value === "") localStorage.setItem("port", "38281"); //Handle blank port -> default port
     localStorage.setItem("name", name.value);
     localStorage.setItem("password", password.value);
 }
 
-// TODO: will only need to load receivedItems and queuedTraps so that traps aren't always received for the first time
 function load() {
     console.log("Loading...");
     receivedItems = JSON.parse(localStorage.getItem("receivedItems")) || [];
     songList = JSON.parse(localStorage.getItem("songList")) || [];
-    correctList = JSON.parse(localStorage.getItem("correctList")) || [];
     queuedTraps = JSON.parse(localStorage.getItem("queuedTraps")) || [];
 
     console.log(
 		"Received Items: ", receivedItems,
 		"Song List: ", songList,
-		"High Score: ", highScore,
-		"Correct List: ", correctList,
 		"Queued Traps: ", queuedTraps
 	);
 
@@ -628,7 +595,7 @@ function toast(message, {receiving, item, type} = {}) {
         }
 
         //Game.APNotify("Hint", `${receiver.alias}'s <b>${itemName}</b> is located at <b>${locationName}</b> in ${sender.alias}'s world</div>`, icon);
-        sendGlobalChatMessage("[Hint]: " && `${receiver.alias}'s <b>${itemName}</b> is located at <b>${locationName}</b> in ${sender.alias}'s world</div>`);
+        sendGlobalChatMessage(`[Hint]: ${receiver.alias}'s ${itemName} is located at ${locationName} in ${sender.alias}'s world`);
         item.player === window.client.players.self.slot
         //&& Game.APNotifyTooltip('function(){return Game.crateTooltip(Game.AchievementsById['+(item.location-OFFSET.ACHIEVEMENTS)+']);}');
         return;
@@ -669,8 +636,6 @@ const OFFSET = {
 		SONG: 10000000,
 		QUIZ: 20000000, //euh i finally learned how this works, adding 100000 per quiz index
 		FINAL: 60000000,
-		isHighScore: id => Math.floor(id / 10000000) * 10000000 === OFFSET.LOCATIONS.QUIZ,
-		isFinalQuizScore: id => Math.floor(id / 10000000) * 10000000 === OFFSET.LOCATIONS.FINAL,
 	}
 }
 
@@ -773,11 +738,11 @@ function receiveItem(item, firstTime) {
 			    }
             }
         }
+        save();
     }
-    save();
 }
 
-async function appendFunctions(packet) {
+async function appendFunctions() {
 
     // Read all game options
     await window.client.players.self.fetchSlotData().then((slotData) => {
@@ -804,25 +769,6 @@ async function appendFunctions(packet) {
             });
         }
 		
-		// Update High Scores using checked_locations from connection packet
-		for (let check of packet.checked_locations.sort()) {
-			//SongSanity WIP
-
-			// High Scores per quiz
-			if (OFFSET.LOCATIONS.isHighScore(check)) {
-				let quizIndex = Math.floor((check - OFFSET.LOCATIONS.QUIZ) / 100000);
-				console.log(`[AP] Adjusting Quiz ${quizIndex} High Score: `, check);
-				highScore[quizIndex] = check - (quizIndex*100000) - OFFSET.LOCATIONS.QUIZ;
-			}
-
-			// Final Quiz High scores
-			if (OFFSET.LOCATIONS.isFinalQuizScore(check)) {
-				console.log(`[AP] Adjusting Final Quiz High Score: `, check);
-				highScore[0] = check - OFFSET.LOCATIONS.FINAL;
-			}
-		}
-		console.log("[AP] High Scores Updated: ", highScore);
-		
 		//Populate quiz clear items
 		Object.values(gameOptions.quiz_counts).forEach (function(count, index) {
 			if (highScore[index + 1] >= Math.ceil(count * gameOptions.quiz_goal / 100)) {
@@ -836,6 +782,22 @@ async function appendFunctions(packet) {
             finalQuizEnabled = "Unlocked";
 			console.log(`[AP] Final Quiz Auto-unlocked`);
         }
+    });
+
+    await window.client.storage.notify(["highScore","correctList"], (key, value, oldValue) => {
+        console.log(`[AP] ${key} has been updated from ${oldValue} to ${value}!`);
+        if (key === "highScore") {
+            highScore = JSON.parse(value) || [];
+        } else if (key === "correctList") {
+            correctList = JSON.parse(value) || [];
+        }
+    });
+
+    await window.client.storage.fetch(["highScore","correctList"],true).then((result) => {
+        console.log(result);
+        highScore = JSON.parse(result.highScore) || [];
+        correctList = JSON.parse(result.correctList) || [];
+        console.log(highScore, correctList);
     });
 
     gameAPReady = true;
@@ -1037,7 +999,7 @@ function generateCommand() {
 		});
     }
 
-    if (songListNew === 0) {
+    if (songListNew.length === 0) {
 		// This might not happen ever
         console.error("[AP] Quiz has 0 songs, cannot save");
         sendSystemMessage("Cannot select quiz: The quiz has 0 songs unlocked. Please select another quiz.");
@@ -1158,7 +1120,7 @@ function generateCommand() {
 			case OFFSET.ITEMS.TRAPS + 5 : // generic 2+8s end sample
 				sendGlobalChatMessage("⚠️ 2+8s End Sample Trap applied");
                 for (let index of songListIndex) {
-                    let trapSong = {
+					songListNew[index] = {
                         connectUp: false,
                         locked: false,
                         annSongId: songListNew[index].annSongId,
@@ -1168,13 +1130,12 @@ function generateCommand() {
                             extraGuessTime: 8
                         }
                     };
-					songListNew[index] = trapSong;
 				}
                 break;
 			case OFFSET.ITEMS.TRAPS + 6 : // sewim trap org
 				sendGlobalChatMessage("⚠️ ORG Trap applied (by: Sewim)");
                 for (let index of songListIndex) {
-                    let trapSong = {
+					songListNew[index] = {
                         connectUp: false,
                         locked: false,
                         annSongId: songListNew[index].annSongId,
@@ -1183,7 +1144,6 @@ function generateCommand() {
                             extraGuessTime: 15
                         }
                     };
-					songListNew[index] = trapSong;
 				}
                 break;
             case OFFSET.ITEMS.TRAPS + 7 : //alice trap random chanting
@@ -1491,7 +1451,7 @@ function generateCommand() {
 
     if (trapBlocked) {
         // Trap Block will play 10 songs, add 9 placeholders to align normal annsongids
-        curentList.splice(songListIndex[0]+1,0,0,0,0,0,0,0,0,0,0);
+        currentList.splice(songListIndex[0]+1,0,0,0,0,0,0,0,0,0,0);
     }
 
     pendingQuizData = data;
@@ -1675,6 +1635,7 @@ function setupListeners() {
 			resolvedTraps = queuedTraps.filter(traps => traps != playedTrap);
 			queuedTraps = resolvedTraps;
 			console.log(`[AP] Trap Amnesty resolved, also removing ${playedTrap}`);
+            trapAmnesty = false;
         }
 		console.log("[AP] Current Trap List: ", queuedTraps);
         save();
@@ -1833,7 +1794,7 @@ function setupListeners() {
 			// High Score Checks
             if (correctCount.length > (highScore[currentIndex] ??= [])) {
                 console.log(`[AP] New High Score for Quiz ${currentIndex}: [${correctCount.length}/${songList[currentIndex].length}]`);
-                if (currentIndex == 0) {
+                if (currentIndex === 0) {
                     try {
                         sendCheckIdToAp(correctCount.length + OFFSET.LOCATIONS.FINAL);
                         highScore[currentIndex] = correctCount.length;
@@ -1860,7 +1821,10 @@ function setupListeners() {
 Current Quiz (${currentIndex}): ${highScore[currentIndex]}/${songList[currentIndex].length}
 All High Scores: ${highScore}`
 				);
+
 			}
+            window.client.storage.prepare("highScore","[]").replace(JSON.stringify(highScore)).commit();
+            window.client.storage.prepare("correctList","[]").replace(JSON.stringify(correctList)).commit();
             save();
         }
     }).bindListener();
