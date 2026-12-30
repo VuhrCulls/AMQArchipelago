@@ -19,17 +19,22 @@
 [WIP]: finally some option groups
 [WIP] new quiz types
     - random genre
+	- watched
     - random tag
+- Random quiz types in Algorithm Quiz Mode
 
 ##AMQ SIDE (javascript)##
-	-> find a way to store unique songIDs on sending that check type
+[DONE] find a way to store unique songIDs on sending that check type
 
-find a way to populate finished checks every time you connect
+[DONE] find a way to populate finished checks every time you connect
   -> unique songid corrects don't come back on game hard reset / system change
   -> unique songIDs is a bit rough to lose because it's across all quizzes
-[NEW EXPLOIT] changing AMQ settings after a quiz has been loaded can load normal settings and cheese checks
+[BUG/EXPLOIT] changing AMQ settings after a quiz has been loaded can load normal settings and cheese checks
+  -> option 1: disable amqsettings tab as a whole, kills lobby settings (name, pw)
+  -> [ideal] option 2: disable switch to standard quiz tab within amqsettings
 backspace doesn't work again
-chat icons [wip]
+  -> idea: might have something to do with loading before login + general amq startup
+chat icons
 
 show pending traps, or at least next in queue
 
@@ -44,7 +49,7 @@ traps that affect basic amq play
 -> mute on answer
 -> reverse audio
 
-more useful Items
+more useful items
 -> hint mode
 
 */

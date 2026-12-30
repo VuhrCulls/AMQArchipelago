@@ -16,10 +16,6 @@ class SongData(NamedTuple):
     anime_category: str
     quiz: str
 
-
-song_results = []
-
-
 def decode_master_list(master_list):
     for master_anime in master_list['animeMap'].values():
         anime = Anime(master_anime)
@@ -30,8 +26,8 @@ def decode_master_list(master_list):
                 song_link.anime = anime
                 yield song_link
 
-
 def generate_restricted_songlist(year_min, year_max, song_types, song_categories, anime_categories, rb, dub):
+    song_results = []
     STATIC_QUIZ_LIST: Dict[str, int] = {}
     option_song_count = []
 
@@ -133,7 +129,6 @@ def generate_restricted_songlist(year_min, year_max, song_types, song_categories
     }
 
     return SONG_LIST, STATIC_QUIZ_LIST, STATIC_QUIZ_COUNT
-
 
 def add_to_songlist(song_link, id, key):
     song_id = song_link.ann_song_id

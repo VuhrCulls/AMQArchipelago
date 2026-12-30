@@ -97,6 +97,8 @@ class ProgressiveSongs(Toggle):
 class SongBundleNumber(Range):
     """
     - With Progressive Songs enabled, number of songs unlocked per item received.
+    - Unlike bundles in other APs, there is no variance in songs included
+    - (need to figure out how to code that)
     """
     display_name = "Songs Unlocked per Progressive Item"
     range_start = 1
@@ -279,9 +281,9 @@ class RandomGuessRate(Range):
 
     """
     display_name = "Player Guess Rate % [Random 0-100 FL]"
-    range_start = 50
+    range_start = 1
     range_end = 100
-    default = 70
+    default = 25
 
 
 class WatchedGuessRate(Range):
@@ -293,7 +295,7 @@ class WatchedGuessRate(Range):
     - Will do nothing if both CombinedQuizUnlock and AlgorithmQuizVictory are set to 0.
     """
     display_name = "Player Onlist Guess Rate % [Watched 0-100 FL]"
-    range_start = 50
+    range_start = 5
     range_end = 100
     default = 70
 
@@ -327,6 +329,7 @@ class RandomAlgorithmTypes(OptionSet):
     """
     - Choose static quiz categories that can be randomized
     - Currently available options: "Genre", "Watched"
+    - TODO: Add Random to this list
     """
     display_name = "Random Algorithm Quiz Types"
     valid_keys = ["Genre", "Watched"]
