@@ -22,6 +22,8 @@
 	- watched
     - random tag
 - Random quiz types in Algorithm Quiz Mode
+- item count math for song sanity rules
+	- [WORKAROUND] split sanities into two categories: static quizzes and other
 
 ##AMQ SIDE (javascript)##
 [DONE] find a way to store unique songIDs on sending that check type
@@ -1774,16 +1776,12 @@ function setupListeners() {
         if (typeof lobby !== 'undefined' && lobby.inLobby && !lobby.isHost) {
             return;
         }
-
+		
         let isCorrect = quiz.isSpectator ? false : data.players.find(player => player.gamePlayerId === quiz.ownGamePlayerId)?.correct;
         if (isCorrect) {
 			
-			let currentSongId = currentList[currentSongNumber - 1];
-			
-			// Add to correctCount length
-            if (!correctCount.includes(currentSongNumber)) {
-                correctCount.push(currentSongNumber);
-            }
+			let currentSongId = data.songInfo.annSongId;
+			let correctCount = quiz.isSpectator ? false : data.players.find(player => player.gamePlayerId === quiz.ownGamePlayerId)?.score;
 
 			// Song Sanity Checks
             if (songList[0]?.includes(currentSongId) && !correctList.includes(currentSongId)) {
@@ -1797,22 +1795,23 @@ function setupListeners() {
                 }
             }
 			// High Score Checks
-            if (correctCount.length > (highScore[currentIndex] ??= [])) {
+            if (correctCount > (highScore[currentIndex] ??= [])) {
                 console.log(`[AP] New High Score for Quiz ${currentIndex}: [${correctCount.length}/${songList[currentIndex].length}]`);
                 if (currentIndex === 0) {
                     try {
+						if (correctCount) {}
                         sendCheckIdToAp(correctCount.length + OFFSET.LOCATIONS.FINAL);
-                        highScore[currentIndex] = correctCount.length;
+                        highScore[currentIndex] = correctCount;
                     } catch (e) {
-                        console.error(`[AP] Check ${correctCount.length + OFFSET.LOCATIONS.FINAL} did not send`);
+                        console.error(`[AP] Check ${correctCount + OFFSET.LOCATIONS.FINAL} failed to send`);
                         correctCount.pop();
                     }
                 } else {
                     try {
                         sendCheckIdToAp(correctCount.length + OFFSET.LOCATIONS.QUIZ + (100000 * currentIndex));
-                        highScore[currentIndex] = correctCount.length;
+                        highScore[currentIndex] = correctCount;
                     } catch (e) {
-                        console.error(`[AP] Check ${correctCount.length + OFFSET.LOCATIONS.QUIZ + (100000 * currentIndex)} did not send`);
+                        console.error(`[AP] Check ${correctCount + OFFSET.LOCATIONS.QUIZ + (100000 * currentIndex)} failed to send`);
                         correctCount.pop();
                     }
 					// Check for quiz clears

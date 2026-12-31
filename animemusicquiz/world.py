@@ -49,7 +49,6 @@ class AMQWorld(World):
 
     ## variables sent to AMQ
     combined_quiz_song_count: int
-    algorithm_quiz_ = []  ## Included + any randomized algorithm quizzes
     quiz_song_ids = [[] for i in range(max_quiz_count)]  # TODO: better way to initialize this array
 
     def generate_early(self):
@@ -473,36 +472,37 @@ class AMQWorld(World):
         offset.update({"Victory": 90000000})
 
         ## Unique Correct Songs % (Sanity)
-        # TODO: add OptionFilter for static/algorithm quiz counts on every rule
+        # TODO: Fix logic threshold depending only on static song total count
+        # --> idk how to rule count math, once I know how to set rules to x count depends on y count, I'll revisit this
         for i in range(1, self.options.song_sanity + 1):
             name = f"{i}% Unique Songs Correct"
             loc = AMQLocation(self.player, name, self.location_name_to_id[name], menu_region)
-            ## progressive quiz count + 1 for logic leniency, hopefully no brick seeds
-            # - static-only -> total songs/100 = for each n songs send a check
-            # - algorithm-only ->
-            #
             static_song_rule = HasGroup(
                 "Progressive Static Songs",
-                count=ceil(i * (sum(self.static_quiz_count.values()) / 100) / self.options.song_bundle_number),
+                count=min(ceil(i * (sum(self.static_quiz_count.values()) + sum(self.static_quiz_count.values)/len(self.static_quiz_count.keys())) / 100 / self.options.song_bundle_number),
+                    ceil(sum(self.static_quiz_count.values()) / self.options.song_bundle_number)),
                 options=[
-                    OptionFilter(ProgressiveSongs, ProgressiveSongs.option_true)
+                    OptionFilter(ProgressiveSongs, ProgressiveSongs.option_true),
+                    OptionFilter(StaticQuizCount, 0, operator = "gt")
                 ],
                 filtered_resolution=True
             )
             static_quiz_rule = HasGroup(
                 "Progressive Static Quiz",
-                count=min(ceil(i / (sum(self.static_quiz_count.values()) / len(self.static_quiz_count.keys()))) + 1,
+                count=min(ceil(i / sum(self.static_quiz_count.values()) / len(self.static_quiz_count.keys())) + 1,
                           len(self.static_quiz_count.keys())),
                 options=[
-                    OptionFilter(ProgressiveQuizzes, ProgressiveQuizzes.option_true)
+                    OptionFilter(ProgressiveQuizzes, ProgressiveQuizzes.option_true),
+                    OptionFilter(StaticQuizCount, 0, operator = "gt")
                 ],
                 filtered_resolution=True
             )
             algorithm_song_rule = HasGroup(
                 "Progressive Algorithm Songs",
-                count=ceil(i * (sum(self.algorithm_quiz_count.values()) / 100) / self.options.song_bundle_number),
+                count=ceil(i / self.options.song_bundle_number),
                 options=[
-                    OptionFilter(ProgressiveSongs, ProgressiveSongs.option_true)
+                    OptionFilter(ProgressiveSongs, ProgressiveSongs.option_true),
+                    OptionFilter(AlgorithmQuizCount, 0, operator = "gt")
                 ],
                 filtered_resolution=True
             )
@@ -512,11 +512,12 @@ class AMQWorld(World):
                     ceil(i / (sum(self.algorithm_quiz_count.values()) / len(self.algorithm_quiz_count.keys()))) + 1,
                     len(self.algorithm_quiz_count.keys())),
                 options=[
-                    OptionFilter(ProgressiveQuizzes, ProgressiveQuizzes.option_true)
+                    OptionFilter(ProgressiveQuizzes, ProgressiveQuizzes.option_true),
+                    OptionFilter(AlgorithmQuizCount, 0, operator = "gt")
                 ],
                 filtered_resolution=True
             )
-            combined_rule = static_song_rule & static_quiz_rule & algorithm_quiz_rule & algorithm_song_rule
+            combined_rule = static_song_rule & static_quiz_rule | algorithm_quiz_rule & algorithm_song_rule
             self.set_rule(loc, combined_rule)
             menu_region.locations.append(loc)
 
@@ -533,7 +534,7 @@ class AMQWorld(World):
                     ],
                     filtered_resolution=True
                 ) & Has(
-                    f"Static Quiz {index} Song{'s' if self.options.song_bundle_number > 1 else ''} ({self.options.song_bundle_number}))",
+                    f"Static Quiz {index} Song{'s' if self.options.song_bundle_number > 1 else ''} ({self.options.song_bundle_number})",
                     count=ceil(i / self.options.song_bundle_number),
                     options=[
                         OptionFilter(ProgressiveSongs,
@@ -567,7 +568,7 @@ class AMQWorld(World):
                     filtered_resolution=True
                 ) & Has(
                     f"Algorithm Quiz {index} Song{'s' if self.options.song_bundle_number > 1 else ''} ({self.options.song_bundle_number})",
-                    count=ceil(i * self.options.algorithm_song_max / self.options.algorithm_song_max * guess_rate/100 / self.options.song_bundle_number),
+                    count=ceil(i * 100 / guess_rate / self.options.song_bundle_number),
                     options=[
                         OptionFilter(ProgressiveSongs, ProgressiveSongs.option_true)
                     ],
@@ -590,16 +591,16 @@ class AMQWorld(World):
         if self.options.static_quiz_goal > 0:
             #TODO: don't worry about this spaghetti code yep
             rule_collection = []
-            for index, quiz in enumerate(self.static_quiz_count.keys(), 1):
+            for index, value in enumerate(self.static_quiz_count.values(), 1):
                 quiz_clear_rule = Has(
                     f"Static Quiz {index} Unlock",
                     options = [
                         OptionFilter(ProgressiveQuizzes, ProgressiveQuizzes.option_true)
                     ],
                     filtered_resolution=True
-                ) & Has(
-                    f"Static Quiz {index} Song{'s' if self.options.song_bundle_number > 1 else ''} ({self.options.song_bundle_number}))",
-                    count = ceil(count * self.options.static_quiz_clear / 100 / self.options.song_bundle_number),
+                ) & HasGroup(
+                    f"Static Quiz {index} Song{'s' if self.options.song_bundle_number > 1 else ''} ({self.options.song_bundle_number})",
+                    count = ceil(value * self.options.static_quiz_clear / 100 / self.options.song_bundle_number),
                     options = [
                         OptionFilter(ProgressiveSongs,
                                      ProgressiveSongs.option_true)
@@ -617,7 +618,7 @@ class AMQWorld(World):
         # TODO: change to random/watched grs
         if self.options.algorithm_quiz_goal > 0:
             rule_collection = []
-            for index, quiz in enumerate(self.algorithm_quiz_count.keys(), 1):
+            for index, value in enumerate(self.algorithm_quiz_count.values(), 1):
                 quiz_clear_rule = Has(
                     f"Algorithm Quiz {index} Unlock",
                     options=[
@@ -626,7 +627,7 @@ class AMQWorld(World):
                     filtered_resolution=True
                 ) & Has(
                     f"Algorithm Quiz {index} Song{'s' if self.options.song_bundle_number > 1 else ''} ({self.options.song_bundle_number})",
-                    count=ceil(i * self.options.algorithm_song_max / count / self.options.song_bundle_number),
+                    count=ceil(value / self.options.song_bundle_number),
                     options=[
                         OptionFilter(ProgressiveSongs, ProgressiveSongs.option_true)
                     ],
@@ -639,14 +640,15 @@ class AMQWorld(World):
                     OptionFilter(ProgressiveQuizzes, ProgressiveQuizzes.option_true)
                 ],
                 filtered_resolution=True
-            ) & HasGroup(
-                "Progressive Algorithm Songs",
+            ) & Has(
+                f"Algorithm Quiz {index} Song{'s' if self.options.song_bundle_number > 1 else ''} ({self.options.song_bundle_number})",
                 count=ceil(
                     sum(self.algorithm_quiz_count.values()) * self.algorithm_song_max / self.algorithm_quiz_goal / 100 / self.options.song_bundle_number),
                 options=[
                     OptionFilter(ProgressiveSongs, ProgressiveSongs.option_true)
                 ],
                 filtered_resolution=True)
+            rule = AtLeast(*rule_collection, count = ceil(len(self.algorithm_quiz_count.keys()) * self.options.algorithm_quiz_goal / 100)
             menu_region.add_event(
                 f"Algorithm Quiz Goal Reached ({len(self.algorithm_quiz_count.keys()) * self.options.algorithm_quiz_goal / 100}/{len(self.algorithm_quiz_count.keys())})",
                 f"Victory - Algorithm Quiz", rule, AMQLocation, items.AMQFixedItem)
@@ -660,6 +662,11 @@ class AMQWorld(World):
                 combined_quiz_unlock = HasFromList(*tuple(clear_items), count=clear_items_needed)
             else:
                 combined_quiz_unlock = True_()
+            combined_quiz_unlock = HasFromList(
+                *tuple(clear_items),
+                count=ceil(len(clear_items) * self.options.combined_quiz_unlock / 100),
+                options=[OptionFilter(CombinedQuizUnlock, 0, operator = "gt")]
+                filtered_resolution=True)
             menu_to_combined = self.get_entrance("Menu to Combined Quiz")
             self.set_rule(menu_to_combined, combined_quiz_unlock)
             offset.update({"Combined Quiz": 60000000})
